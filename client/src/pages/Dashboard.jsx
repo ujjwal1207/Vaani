@@ -84,7 +84,9 @@ const Dashboard = () => {
       try {
         setLoadingMessage("Fetching your profile...");
         const res = await axios.get(`${API_URL}/api/auth/me`);
-        setUser(res.data);
+        const userData = res.data;
+        console.log("Current user data from /me endpoint:", userData);
+        setUser(userData);
         setIsAuthenticated(true);
 
         // After user data is loaded, restore chat state
@@ -93,7 +95,7 @@ const Dashboard = () => {
 
         // Fetch users and rooms
         setLoadingMessage("Loading your contacts...");
-        await fetchUsers();
+        await fetchUsers(userData);
         await fetchRooms();
 
         // If there's a selected user or room, fetch their messages
@@ -380,10 +382,21 @@ const Dashboard = () => {
   };
 
   // Fetch users
-  const fetchUsers = async () => {
+  const fetchUsers = async (currentUser = user) => {
     try {
       const res = await axios.get(`${API_URL}/api/auth/users`);
-      const filteredUsers = res.data.filter((u) => u._id !== user?.id);
+      console.log("Current user ID:", currentUser?._id);
+      console.log(
+        "All users from API:",
+        res.data.map((u) => ({ id: u._id, name: u.username }))
+      );
+
+      const filteredUsers = res.data.filter((u) => u._id !== currentUser?._id);
+      console.log(
+        "Filtered users (excluding current user):",
+        filteredUsers.map((u) => ({ id: u._id, name: u.username }))
+      );
+
       const mappedUsers = filteredUsers.map((u) => ({
         id: u._id,
         name: u.username,
@@ -1054,12 +1067,19 @@ const Dashboard = () => {
   }
 
   return (
-    <div className="flex h-screen bg-[#efeae2] bg-[url('/chat-bg-pattern.png')]">
+    <div
+      className="flex h-screen transition-colors duration-300"
+      style={{
+        background: "var(--bg-chat)",
+        color: "var(--text-primary)",
+      }}
+    >
       {/* Sidebar overlay for mobile */}
       {showSidebar && (
         <div
           className="fixed inset-0 bg-black bg-opacity-50 z-20 lg:hidden backdrop-blur-sm"
           onClick={() => setShowSidebar(false)}
+          style={{ animation: "fadeIn 0.3s ease-out" }}
         ></div>
       )}
 

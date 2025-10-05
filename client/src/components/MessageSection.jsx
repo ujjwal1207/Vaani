@@ -1,321 +1,582 @@
-import React, { useRef, useEffect } from 'react';
-import { useTranslation } from '../contexts/TranslationContext';
-import CallButtons from './CallButtons';
-import VideoCall from './VideoCall';
-import callSoundPlayer from '../utils/callSounds';
+import React, { useRef, useEffect } from "react";
+import { useTranslation } from "../contexts/TranslationContext";
+import CallButtons from "./CallButtons";
+import VideoCall from "./VideoCall";
+import callSoundPlayer from "../utils/callSounds";
 
 const MessageSection = ({
-    selectedUser,
-    selectedRoom,
-    messages,
-    message,
-    setMessage,
-    sendMessage,
-    handleFileChange,
-    isTyping,
-    user,
-    startCall,
-    isCallActive,
-    localVideoRef,
-    remoteVideoRef,
-    toggleMute,
-    toggleCamera,
-    endCall,
-    isMuted,
-    isCameraOff,
-    incomingCall,
-    answerCall,
-    setIncomingCall,
-    formatTime,
-    localStream,
-    remoteStream,
-    peerConnection,
-    socket
+  selectedUser,
+  selectedRoom,
+  messages,
+  message,
+  setMessage,
+  sendMessage,
+  handleFileChange,
+  isTyping,
+  user,
+  startCall,
+  isCallActive,
+  localVideoRef,
+  remoteVideoRef,
+  toggleMute,
+  toggleCamera,
+  endCall,
+  isMuted,
+  isCameraOff,
+  incomingCall,
+  answerCall,
+  setIncomingCall,
+  formatTime,
+  localStream,
+  remoteStream,
+  peerConnection,
+  socket,
 }) => {
-    const { t } = useTranslation();
-    const fileInputRef = useRef(null);
-    const messageInputRef = useRef(null);
-    const messagesEndRef = useRef(null);
+  const { t } = useTranslation();
+  const fileInputRef = useRef(null);
+  const messageInputRef = useRef(null);
+  const messagesEndRef = useRef(null);
 
-    // Update scroll to bottom function to be instant
-    const scrollToBottom = () => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
-    };
+  // Update scroll to bottom function to be instant
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+  };
 
-    // Add useEffect for auto-scrolling
-    useEffect(() => {
-        scrollToBottom();
-    }, [messages, isTyping]); // Scroll when messages change or typing status changes
+  // Add useEffect for auto-scrolling
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isTyping]); // Scroll when messages change or typing status changes
 
-    // Add scroll to bottom on component mount
-    useEffect(() => {
-        scrollToBottom();
-    }, []);
+  // Add scroll to bottom on component mount
+  useEffect(() => {
+    scrollToBottom();
+  }, []);
 
-    // Add useEffect hook for playing ringtone
-    useEffect(() => {
-        // Play ringtone when an incoming call is detected
-        if (incomingCall) {
-            console.log('Incoming call detected in MessageSection, playing ringtone');
-            
-            // Play the ringtone with a slight delay to ensure component is mounted
-            const ringtoneTimeout = setTimeout(() => {
-                try {
-                    callSoundPlayer.playRingtone();
-                    console.log('Ringtone started in MessageSection');
-                    
-                    // Create a user interaction handler to help with autoplay restrictions
-                    const handleUserInteraction = () => {
-                        try {
-                            callSoundPlayer.playRingtone();
-                        } catch (err) {
-                            console.error('Error playing ringtone after user interaction:', err);
-                        }
-                    };
-                    
-                    // Add event listeners to catch any user interaction
-                    document.addEventListener('click', handleUserInteraction, { once: true });
-                    document.addEventListener('touchstart', handleUserInteraction, { once: true });
-                    document.addEventListener('keydown', handleUserInteraction, { once: true });
-                    
-                    // Clean up event listeners after a reasonable time
-                    setTimeout(() => {
-                        document.removeEventListener('click', handleUserInteraction);
-                        document.removeEventListener('touchstart', handleUserInteraction);
-                        document.removeEventListener('keydown', handleUserInteraction);
-                    }, 5000);
-                } catch (err) {
-                    console.error('Error playing ringtone from MessageSection:', err);
-                }
-            }, 100);
-            
-            // Clean up function
-            return () => {
-                clearTimeout(ringtoneTimeout);
-            };
-        } else {
-            // Stop ringtone when incoming call is dismissed
-            callSoundPlayer.stopAll();
+  // Add useEffect hook for playing ringtone
+  useEffect(() => {
+    // Play ringtone when an incoming call is detected
+    if (incomingCall) {
+      console.log("Incoming call detected in MessageSection, playing ringtone");
+
+      // Play the ringtone with a slight delay to ensure component is mounted
+      const ringtoneTimeout = setTimeout(() => {
+        try {
+          callSoundPlayer.playRingtone();
+          console.log("Ringtone started in MessageSection");
+
+          // Create a user interaction handler to help with autoplay restrictions
+          const handleUserInteraction = () => {
+            try {
+              callSoundPlayer.playRingtone();
+            } catch (err) {
+              console.error(
+                "Error playing ringtone after user interaction:",
+                err
+              );
+            }
+          };
+
+          // Add event listeners to catch any user interaction
+          document.addEventListener("click", handleUserInteraction, {
+            once: true,
+          });
+          document.addEventListener("touchstart", handleUserInteraction, {
+            once: true,
+          });
+          document.addEventListener("keydown", handleUserInteraction, {
+            once: true,
+          });
+
+          // Clean up event listeners after a reasonable time
+          setTimeout(() => {
+            document.removeEventListener("click", handleUserInteraction);
+            document.removeEventListener("touchstart", handleUserInteraction);
+            document.removeEventListener("keydown", handleUserInteraction);
+          }, 5000);
+        } catch (err) {
+          console.error("Error playing ringtone from MessageSection:", err);
         }
-    }, [incomingCall]);
+      }, 100);
 
-    const handleKeyPress = (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            sendMessage();
-        }
-    };
+      // Clean up function
+      return () => {
+        clearTimeout(ringtoneTimeout);
+      };
+    } else {
+      // Stop ringtone when incoming call is dismissed
+      callSoundPlayer.stopAll();
+    }
+  }, [incomingCall]);
 
-    return (
-        <main className="flex-1 flex flex-col h-full overflow-hidden">
-            {/* Fixed header */}
-            <div className="bg-white shadow-sm p-4 flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                    {selectedUser && (
-                        <div className="relative">
-                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-400 to-emerald-600 text-white flex items-center justify-center text-lg font-semibold">
-                                {selectedUser.avatar}
-                            </div>
-                            {selectedUser.status === 'online' && (
-                                <div className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-white"></div>
-                            )}
-                        </div>
-                    )}
-                    <div>
-                        <h2 className="text-lg font-semibold text-gray-800">
-                            {selectedUser?.name || selectedRoom || t('chat')}
-                        </h2>
-                        {selectedUser && (
-                            <div className="text-sm text-gray-500">
-                                {selectedUser.status === 'online' ? t('online') : t('offline')}
-                            </div>
-                        )}
-                    </div>
+  const handleKeyPress = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  };
+
+  const hasActiveConversation = Boolean(selectedUser || selectedRoom);
+  const preferredLanguage =
+    user && user.preferredLanguage ? user.preferredLanguage : "en";
+  const languageDirectionLabel = (fromLang) =>
+    `${(
+      fromLang || "auto"
+    ).toUpperCase()} → ${preferredLanguage.toUpperCase()}`;
+  const conversationTitle = selectedUser?.name || selectedRoom || t("chat");
+  const conversationStatus = selectedUser
+    ? selectedUser.status === "online"
+      ? t("online") || "Online"
+      : t("offline") || "Offline"
+    : t("selectAContact") || "Select a contact to get started";
+
+  return (
+    <main
+      className="flex-1 flex flex-col h-full overflow-hidden"
+      style={{ background: "transparent" }}
+    >
+      <div className="relative flex-1 flex flex-col">
+        <div className="px-6 pt-6">
+          <div
+            className="flex items-center justify-between rounded-3xl px-6 py-4"
+            style={{
+              background: "var(--surface-card)",
+              border: "1px solid var(--panel-border)",
+              backdropFilter: "blur(var(--panel-blur))",
+            }}
+          >
+            <div className="flex items-center space-x-4">
+              {selectedUser ? (
+                <div className="relative">
+                  <div
+                    className="w-12 h-12 rounded-full text-white flex items-center justify-center text-lg font-semibold"
+                    style={{
+                      background:
+                        "linear-gradient(135deg, rgba(79, 70, 229, 0.28) 0%, rgba(56, 189, 248, 0.24) 100%)",
+                      border: "1px solid rgba(99, 102, 241, 0.45)",
+                    }}
+                  >
+                    {selectedUser.avatar}
+                  </div>
+                  {selectedUser.status === "online" && (
+                    <span className="status-dot online absolute -bottom-1 -right-1 border-2 border-white/80"></span>
+                  )}
                 </div>
-                {selectedUser && !isCallActive && (
-                    <div className="flex space-x-2">
-                        <CallButtons
-                            onAudioCall={() => startCall('audio')}
-                            onVideoCall={() => startCall('video')}
-                        />
-                    </div>
-                )}
-            </div>
-
-            {/* Main content area with fixed video call and scrollable messages */}
-            <div className="flex-1 flex flex-col overflow-hidden">
-                {/* Video call container */}
-                {isCallActive && (
-                    <div className="flex-1 min-h-0">
-                        <VideoCall
-                            localStream={localStream}
-                            remoteStream={remoteStream}
-                            localVideoRef={localVideoRef}
-                            remoteVideoRef={remoteVideoRef}
-                            toggleMute={toggleMute}
-                            toggleCamera={toggleCamera}
-                            endCall={endCall}
-                            isMuted={isMuted}
-                            isCameraOff={isCameraOff}
-                            peerConnection={peerConnection}
-                            socket={socket}
-                            selectedUser={selectedUser}
-                        />
-                    </div>
-                )}
-
-                {/* Incoming call notification */}
-                {incomingCall && (
-                    <div className="fixed inset-x-0 top-16 mx-auto w-80 bg-white rounded-xl shadow-2xl p-6 z-50 border border-gray-100">
-                        <div className="flex flex-col items-center">
-                            <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mb-4">
-                                {incomingCall.caller?.avatar || (
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                                    </svg>
-                                )}
-                            </div>
-                            <p className="text-lg font-semibold text-gray-900 mb-2">{t('incomingCall')}</p>
-                            <p className="text-gray-500 mb-2">{incomingCall.caller?.name || t('unknown')}</p>
-                            <p className="text-sm text-gray-400 mb-6">
-                                {t('language')}: {incomingCall.caller?.preferredLanguage || t('unknown')}
-                            </p>
-                            <div className="flex justify-center space-x-4">
-                                <button
-                                    onClick={() => {
-                                        // First attempt - stop all sounds
-                                        callSoundPlayer.stopAll();
-                                        
-                                        // Second attempt after slight delay 
-                                        setTimeout(() => {
-                                            callSoundPlayer.stopAll();
-                                            callSoundPlayer.playAnswer();
-                                        }, 100);
-                                        
-                                        // Third attempt - use a global event to force audio stop
-                                        document.dispatchEvent(new CustomEvent('vani-stop-all-sounds'));
-                                        
-                                        // Now proceed with answering
-                                        answerCall();
-                                    }}
-                                    className="px-6 py-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 transition-colors duration-200 flex items-center space-x-2"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                                    </svg>
-                                    <span>{t('answer')}</span>
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        callSoundPlayer.stopAll();
-                                        callSoundPlayer.playDisconnect();
-                                        setIncomingCall(null);
-                                    }}
-                                    className="px-6 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors duration-200 flex items-center space-x-2"
-                                >
-                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                                    </svg>
-                                    <span>{t('decline')}</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Scrollable messages container */}
-                <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                    {messages.map((msg, index) => {
-                        // Determine if the message is from the current user
-                        const isCurrentUser = msg.sender?._id === user._id || msg.sender === user._id;
-                        
-                        return (
-                            <div
-                                key={msg._id || index}
-                                className={`flex ${isCurrentUser ? 'justify-end' : 'justify-start'}`}
-                            >
-                                <div
-                                    className={`max-w-[70%] rounded-2xl px-4 py-2 ${
-                                        isCurrentUser
-                                            ? 'bg-emerald-500 text-white rounded-br-none'
-                                            : 'bg-white text-gray-800 rounded-bl-none'
-                                    } shadow-md`}
-                                >
-                                    <div className="break-words text-[15px]">{msg.content}</div>
-                                    <div className={`text-[11px] mt-1 flex items-center justify-end space-x-1 ${
-                                        isCurrentUser ? 'text-emerald-100' : 'text-gray-500'
-                                    }`}>
-                                        <span>{formatTime(msg.timestamp)}</span>
-                                        {isCurrentUser && (
-                                            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                            </svg>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                        );
-                    })}
-                    
-                    {isTyping && selectedUser && (
-                        <div className="flex items-center space-x-2 text-gray-500">
-                            <div className="bg-white rounded-full p-4 shadow-md">
-                                <div className="flex space-x-1">
-                                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
-                                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-100"></div>
-                                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-200"></div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                    <div ref={messagesEndRef}></div>
-                </div>
-            </div>
-
-            {/* Fixed input area at bottom */}
-            <div className="bg-white p-4 shadow-lg">
-                <form 
-                    onSubmit={(e) => { e.preventDefault(); sendMessage(); }}
-                    className="flex items-center space-x-2"
-                >
-                    <label 
-                        htmlFor="file-input"
-                        className="p-2 text-gray-500 hover:text-gray-700 cursor-pointer hover:bg-gray-100 rounded-full transition-colors"
-                    >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
-                        </svg>
-                    </label>
-                    <input
-                        type="file"
-                        id="file-input"
-                        className="hidden"
-                        onChange={handleFileChange}
-                        ref={fileInputRef}
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/70">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-6 w-6"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.5}
+                      d="M12 11c1.656 0 3-1.567 3-3.5S13.656 4 12 4 9 5.567 9 7.5 10.344 11 12 11zm0 2c-2.685 0-8 1.343-8 4v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17c0-2.657-5.315-4-8-4z"
                     />
-                    <div className="relative flex-1">
-                        <input
-                            type="text"
-                            className="w-full rounded-full border border-gray-300 pl-4 pr-12 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
-                            placeholder={t('typeMessage')}
-                            value={message}
-                            onChange={(e) => setMessage(e.target.value)}
-                            onKeyPress={handleKeyPress}
-                            ref={messageInputRef}
-                        />
-                        <button 
-                            type="submit"
-                            className="absolute right-1 top-1/2 -translate-y-1/2 p-2 bg-emerald-500 text-white rounded-full hover:bg-emerald-600 transition-colors shadow-md hover:shadow-lg transform hover:scale-105 active:scale-95"
-                        >
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
-                                <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
-                            </svg>
-                        </button>
-                    </div>
-                </form>
+                  </svg>
+                </div>
+              )}
+              <div>
+                <h2
+                  className="text-xl font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {conversationTitle}
+                </h2>
+                <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+                  {conversationStatus}
+                </p>
+              </div>
             </div>
-        </main>
-    );
+
+            {selectedUser && !isCallActive && (
+              <div className="flex items-center space-x-3">
+                <CallButtons
+                  onAudioCall={() => startCall("audio")}
+                  onVideoCall={() => startCall("video")}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 flex flex-col px-6 pb-6 gap-4">
+          {isCallActive && (
+            <div
+              className="rounded-3xl overflow-hidden animate-fadeIn"
+              style={{
+                border: "1px solid var(--panel-border)",
+                background: "var(--call-surface-bg)",
+              }}
+            >
+              <VideoCall
+                localStream={localStream}
+                remoteStream={remoteStream}
+                localVideoRef={localVideoRef}
+                remoteVideoRef={remoteVideoRef}
+                toggleMute={toggleMute}
+                toggleCamera={toggleCamera}
+                endCall={endCall}
+                isMuted={isMuted}
+                isCameraOff={isCameraOff}
+                peerConnection={peerConnection}
+                socket={socket}
+                selectedUser={selectedUser}
+                currentUser={user}
+              />
+            </div>
+          )}
+
+          {hasActiveConversation ? (
+            <>
+              <div
+                className="flex-1 overflow-hidden rounded-3xl"
+                style={{
+                  border: "1px solid var(--panel-border)",
+                  background: "var(--panel-bg)",
+                  backdropFilter: "blur(var(--panel-blur))",
+                }}
+              >
+                <div className="h-full overflow-y-auto px-6 py-6 space-y-5 chat-feed">
+                  {messages.length === 0 && (
+                    <div
+                      className="text-center py-10 text-sm"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {t("noMessagesYet") || "No messages yet"}
+                    </div>
+                  )}
+
+                  {messages.map((msg, index) => {
+                    const isCurrentUser =
+                      msg.sender?._id === user._id || msg.sender === user._id;
+                    const baseContent = msg.content || "";
+                    const originalContent = msg.originalContent || baseContent;
+
+                    const translatedContent =
+                      msg.translatedContent ||
+                      (baseContent &&
+                      originalContent &&
+                      baseContent !== originalContent
+                        ? baseContent
+                        : null) ||
+                      (msg.translations &&
+                        typeof msg.translations === "object" &&
+                        msg.translations[preferredLanguage]) ||
+                      null;
+
+                    const displayText =
+                      translatedContent || baseContent || originalContent;
+                    const showOriginal =
+                      translatedContent &&
+                      originalContent &&
+                      translatedContent !== originalContent;
+                    const senderName = isCurrentUser
+                      ? t("you")
+                      : msg.sender?.username || t("unknown");
+                    const messageStatus = msg.status || "";
+                    const isSeen = ["seen", "read", "delivered"].includes(
+                      String(messageStatus).toLowerCase()
+                    );
+
+                    return (
+                      <div
+                        key={msg._id || index}
+                        className={`flex ${
+                          isCurrentUser ? "justify-end" : "justify-start"
+                        } animate-slideUp`}
+                      >
+                        <div
+                          className={`message-bubble ${
+                            isCurrentUser ? "sent" : "received"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span
+                              className="message-sender"
+                              style={{
+                                color: isCurrentUser
+                                  ? "rgba(255,255,255,0.85)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {senderName}
+                            </span>
+                          </div>
+
+                          <div className="message-text">{displayText}</div>
+
+                          {showOriginal && (
+                            <div className="message-original">
+                              <span className="language-chip">
+                                {languageDirectionLabel(msg.originalLanguage)}
+                              </span>
+                              <span>{originalContent}</span>
+                            </div>
+                          )}
+
+                          <div className="message-meta">
+                            <span className="message-timestamp">
+                              {formatTime(msg.timestamp)}
+                            </span>
+                            {isCurrentUser && (
+                              <span
+                                className={`message-status ${
+                                  isSeen ? "seen" : "sent"
+                                }`}
+                              >
+                                <svg
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  className="h-4 w-4"
+                                  fill="none"
+                                  viewBox="0 0 24 24"
+                                  stroke="currentColor"
+                                  strokeWidth={2}
+                                >
+                                  <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    d="M5 13l4 4L19 7"
+                                  />
+                                </svg>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {isTyping && selectedUser && (
+                    <div className="flex items-center space-x-2">
+                      <div className="typing-indicator">
+                        <div className="typing-dot"></div>
+                        <div className="typing-dot"></div>
+                        <div className="typing-dot"></div>
+                      </div>
+                      <span
+                        className="text-xs"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {selectedUser.name} {t("isTyping") || "is typing…"}
+                      </span>
+                    </div>
+                  )}
+
+                  <div ref={messagesEndRef}></div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendMessage();
+                }}
+                className="message-input-container"
+              >
+                <label
+                  htmlFor="file-input"
+                  className="input-action-button"
+                  title={t("attachFile") || "Attach file"}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-5 w-5"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M21 12.79V17a4 4 0 01-4 4H7a4 4 0 01-4-4v-6a6 6 0 0112 0v5a2 2 0 11-4 0V11"
+                    />
+                  </svg>
+                  <input
+                    type="file"
+                    id="file-input"
+                    className="hidden"
+                    onChange={handleFileChange}
+                    ref={fileInputRef}
+                  />
+                </label>
+
+                <input
+                  type="text"
+                  className="flex-1 bg-transparent border-none focus:outline-none text-base"
+                  style={{ color: "var(--text-primary)" }}
+                  placeholder={t("typeMessage") || "Type a message"}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  onKeyPress={handleKeyPress}
+                  ref={messageInputRef}
+                  aria-label={t("typeMessage") || "Type a message"}
+                />
+
+                <button
+                  type="submit"
+                  className="send-button"
+                  aria-label={t("sendMessage") || "Send message"}
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-5 w-5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M5 12l14-7-4 7 4 7-14-7z"
+                    />
+                  </svg>
+                </button>
+              </form>
+            </>
+          ) : (
+            <ConversationEmptyState t={t} />
+          )}
+        </div>
+
+        {incomingCall && (
+          <div className="absolute inset-x-0 top-20 flex justify-center z-50">
+            <div className="w-80 rounded-3xl border border-white/10 bg-black/80 backdrop-blur-xl p-6 shadow-2xl">
+              <div className="flex flex-col items-center space-y-4">
+                <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center">
+                  {incomingCall.caller?.avatar || (
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="h-8 w-8 text-emerald-300"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={1.6}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"
+                      />
+                    </svg>
+                  )}
+                </div>
+                <div className="text-center space-y-1">
+                  <p className="text-lg font-semibold text-white">
+                    {t("incomingCall")}
+                  </p>
+                  <p
+                    className="text-sm"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {incomingCall.caller?.name || t("unknown")}
+                  </p>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    {t("language")}:{" "}
+                    {incomingCall.caller?.preferredLanguage || t("unknown")}
+                  </p>
+                </div>
+                <div className="flex w-full justify-between space-x-3">
+                  <button
+                    onClick={() => {
+                      callSoundPlayer.stopAll();
+                      setTimeout(() => {
+                        callSoundPlayer.stopAll();
+                        callSoundPlayer.playAnswer();
+                      }, 100);
+                      document.dispatchEvent(
+                        new CustomEvent("vani-stop-all-sounds")
+                      );
+                      answerCall();
+                    }}
+                    className="flex-1 flex items-center justify-center gap-2 rounded-2xl bg-emerald-500/90 text-white py-2.5 transition-transform hover:scale-[1.02] hover:bg-emerald-500"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="h-5 w-5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={1.8}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"
+                      />
+                    </svg>
+                    <span>{t("answer")}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      callSoundPlayer.stopAll();
+                      callSoundPlayer.playDisconnect();
+                      setIncomingCall(null);
+                    }}
+                    className="flex-1 flex items-center justify-center gap-2 rounded-2xl bg-red-500/90 text-white py-2.5 transition-transform hover:scale-[1.02] hover:bg-red-500"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="h-5 w-5"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={1.8}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M6 18L18 6M6 6l12 12"
+                      />
+                    </svg>
+                    <span>{t("decline")}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </main>
+  );
 };
 
 export default MessageSection;
+
+const ConversationEmptyState = ({ t }) => (
+  <div className="flex-1 flex flex-col items-center justify-center rounded-3xl border border-white/5 bg-white/5/70 backdrop-blur-xl shadow-inner px-10 text-center space-y-4 animate-fadeIn">
+    <div className="w-20 h-20 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/80">
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        className="h-10 w-10"
+        fill="none"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        strokeWidth={1.4}
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M8 10h.01M12 10h.01M16 10h.01M9 16h6a2 2 0 002-2V6a2 2 0 00-2-2H9a2 2 0 00-2 2v8a2 2 0 002 2zm-3 4h12"
+        />
+      </svg>
+    </div>
+    <div>
+      <h3
+        className="text-lg font-semibold"
+        style={{ color: "var(--text-primary)" }}
+      >
+        {t("welcomeToVaani") || "Welcome to Vaani"}
+      </h3>
+      <p className="text-sm leading-6" style={{ color: "var(--text-muted)" }}>
+        {t("selectContactHint") ||
+          "Choose a contact or room to begin a translated conversation."}
+      </p>
+    </div>
+  </div>
+);
