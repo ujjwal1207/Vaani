@@ -93,16 +93,18 @@ const getMe = async (req, res) => {
   }
 };
 
-// Get all users with their current status
+// Get user's friends/contacts
 const getUsers = async (req, res) => {
   try {
-    const users = await User.find()
-      .select('-password')
-      .sort({ status: -1, lastActive: -1 }); // Sort online users first
+    const currentUser = await User.findById(req.user.userId).populate('friends', '-password');
+    
+    if (!currentUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
     
     // Update statuses based on last active timestamp
     const now = Date.now();
-    const updatedUsers = users.map(user => {
+    const updatedFriends = currentUser.friends.map(user => {
       const isRecent = now - new Date(user.lastActive).getTime() < 300000; // 5 minutes
       return {
         ...user.toObject(),
@@ -110,9 +112,47 @@ const getUsers = async (req, res) => {
       };
     });
     
-    res.json(updatedUsers);
+    res.json(updatedFriends);
   } catch (err) {
-    console.error('Error fetching users:', err);
+    console.error('Error fetching user friends:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
+// Search users by username or email
+const searchUsers = async (req, res) => {
+  try {
+    const { q } = req.query;
+    const currentUserId = req.user.userId;
+    
+    if (!q || q.trim().length < 2) {
+      return res.status(400).json({ error: 'Search query must be at least 2 characters' });
+    }
+    
+    // Get current user's friends list
+    const currentUser = await User.findById(currentUserId).select('friends');
+    const friendIds = currentUser.friends.map(id => id.toString());
+    
+    // Search for users by username or email (case-insensitive)
+    const searchRegex = new RegExp(q.trim(), 'i');
+    const users = await User.find({
+      $and: [
+        { _id: { $ne: currentUserId } }, // Exclude current user
+        { _id: { $nin: friendIds } }, // Exclude already added friends
+        {
+          $or: [
+            { username: searchRegex },
+            { email: searchRegex }
+          ]
+        }
+      ]
+    })
+    .select('-password')
+    .limit(20); // Limit results
+    
+    res.json(users);
+  } catch (err) {
+    console.error('Error searching users:', err);
     res.status(500).json({ error: 'Server error' });
   }
 };
@@ -156,4 +196,4 @@ const getSupportedLanguages = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getMe, getUsers, updateLanguage, getSupportedLanguages };
+module.exports = { register, login, getMe, getUsers, updateLanguage, getSupportedLanguages, searchUsers };

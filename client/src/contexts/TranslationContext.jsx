@@ -46,6 +46,12 @@ const UI_TRANSLATIONS = {
     endCall: 'End Call',
     incomingCall: 'Incoming Call',
     toggleSidebar: 'Toggle Sidebar',
+    translateMessages: 'Translate Messages',
+    translating: 'Translating...',
+    translated: 'Translated',
+    translateAll: 'Translate All',
+    showOriginal: 'Show Original',
+    hideOriginal: 'Hide Original',
   },
   // Add more languages as needed
 };
@@ -117,7 +123,8 @@ export const TranslationProvider = ({ children }) => {
     try {
       const response = await axios.post(`${API_URL}/api/chat/translate`, {
         text,
-        targetLang
+        targetLang,
+        sourceLang: 'auto' // Let Azure auto-detect the source language
       });
 
       const translation = response.data.translation;
@@ -132,6 +139,46 @@ export const TranslationProvider = ({ children }) => {
     }
   };
 
+  // Function to translate a single message
+  const translateMessage = async (messageId, targetLang = currentLanguage) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await axios.post(`${API_URL}/api/chat/translate-message`, {
+        messageId,
+        targetLanguage: targetLang
+      }, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      return response.data.translation;
+    } catch (error) {
+      console.error('Message translation error:', error);
+      throw error;
+    }
+  };
+
+  // Function to translate multiple messages at once
+  const translateMessages = async (messageIds, targetLang = currentLanguage) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await axios.post(`${API_URL}/api/chat/translate-messages`, {
+        messageIds,
+        targetLanguage: targetLang
+      }, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      return response.data.translations;
+    } catch (error) {
+      console.error('Bulk message translation error:', error);
+      throw error;
+    }
+  };
+
   // Function to get UI translations
   const t = (key) => {
     const translations = UI_TRANSLATIONS[currentLanguage] || UI_TRANSLATIONS.en;
@@ -142,6 +189,8 @@ export const TranslationProvider = ({ children }) => {
     currentLanguage,
     changeLanguage,
     translateText,
+    translateMessage,
+    translateMessages,
     t,
     availableLanguages: AVAILABLE_LANGUAGES
   };

@@ -9,7 +9,7 @@ import {
 import AudioMixer from '../services/AudioMixer'
 
 /**
- * Custom hook for audio processing in calls with optimized playback queue
+ * Custom hook for audio processing in calls with optimized TTS queue
  */
 const useAudioProcessing = (
   localStream,
@@ -46,6 +46,26 @@ const useAudioProcessing = (
   // Track processed audio to prevent duplicates
   const processedAudioIdsRef = useRef(new Set())
 
+  // TTS Health Check
+  useEffect(() => {
+    const checkTTSHealth = () => {
+      if ('speechSynthesis' in window) {
+        const synth = window.speechSynthesis
+        const voices = synth.getVoices()
+        
+        if (voices.length === 0) {
+          synth.addEventListener('voiceschanged', () => {
+            console.log(`TTS: ${synth.getVoices().length} voices loaded`)
+          }, { once: true })
+        }
+      } else {
+        console.error('Speech Synthesis API not available')
+      }
+    }
+    
+    checkTTSHealth()
+  }, [])
+
   // Initialize AudioMixer for translated speech playback
   useEffect(() => {
     audioMixerRef.current = new AudioMixer()
@@ -53,7 +73,6 @@ const useAudioProcessing = (
     // Inform server that audio system is ready
     if (socket?.connected) {
       socket.emit('audioSystemReady', { ready: true })
-      console.log('Audio system ready event sent to server')
     }
 
     // Create a function to unlock audio context on user interaction
@@ -61,7 +80,6 @@ const useAudioProcessing = (
       try {
         if (audioMixerRef.current) {
           await audioMixerRef.current.ensureAudioContextActive()
-          console.log('Audio context unlocked by user interaction')
         }
       } catch (err) {
         console.warn('Error unlocking audio context:', err)
@@ -117,7 +135,7 @@ const useAudioProcessing = (
         // Ensure audio context is active
         await audioMixerRef.current.ensureAudioContextActive()
         await audioMixerRef.current.playTranslatedAudio(nextAudio)
-        console.log('✅ Audio playback successful')
+
       } catch (error) {
         console.error('Primary playback failed, trying fallback:', error)
 
@@ -127,7 +145,7 @@ const useAudioProcessing = (
           const playPromise = audioElement.play()
 
           await playPromise
-          console.log('✅ Fallback audio playback successful')
+
         } catch (fallbackError) {
           console.error('❌ All playback methods failed:', fallbackError)
         }
@@ -173,7 +191,7 @@ const useAudioProcessing = (
 
     // Check if we've already processed this audio
     if (processedAudioIdsRef.current.has(audioId)) {
-      console.log(`Skipping duplicate audio with ID: ${audioId}`)
+
       return
     }
 
@@ -336,7 +354,7 @@ const useAudioProcessing = (
       ) {
         // Check for actual speech with a reasonable threshold
         if (hasSound(remoteAudioBuffer, 0.005)) {
-          console.log('Sound detected in remote audio, processing...')
+
           setIsRemoteAudioProcessing(true)
           sendRemoteAudioForTranslation(remoteAudioBuffer).finally(() => {
             setIsRemoteAudioProcessing(false)
@@ -469,59 +487,158 @@ const useAudioProcessing = (
     if (!socket) return
 
     // TTS queue processor (processes one utterance at a time)
-    const processTTSQueue = () => {
+    const processTTSQueue = async () => {
       if (isSpeakingRef.current || ttsQueueRef.current.length === 0) return
 
       const nextItem = ttsQueueRef.current.shift()
       isSpeakingRef.current = true
 
       const synth = window.speechSynthesis
+      
+      // Wait for voices to load if they haven't already
+      let voices = synth.getVoices()
+      if (voices.length === 0) {
+        await new Promise(resolve => {
+          const checkVoices = () => {
+            voices = synth.getVoices()
+            if (voices.length > 0) {
+              resolve()
+            } else {
+              setTimeout(checkVoices, 100)
+            }
+          }
+          checkVoices()
+        })
+      }
+      
       const utterance = new SpeechSynthesisUtterance(nextItem.text)
-
       utterance.lang = nextItem.lang
-      utterance.rate = 1.0
+      utterance.rate = 0.9
       utterance.pitch = 1.0
       utterance.volume = 1.0
 
-      // Try to find a native voice
-      const voices = synth.getVoices()
-      const preferredVoice = voices.find(voice =>
-        voice.lang.startsWith(utterance.lang.split('-')[0])
-      )
+      // Better voice selection with fallbacks
+      const langCode = nextItem.lang.split('-')[0]
+      let preferredVoice = null
+      
+      // Try to find the best voice in order of preference
+      preferredVoice = voices.find(voice => voice.lang === nextItem.lang) || // Exact match
+                      voices.find(voice => voice.lang.startsWith(langCode)) || // Language match
+                      voices.find(voice => voice.default) || // Default voice
+                      voices[0] // Fallback to first available
 
       if (preferredVoice) {
         utterance.voice = preferredVoice
-        console.log(
-          `[TTS] Using voice: ${preferredVoice.name} (${preferredVoice.lang})`
-        )
-      } else {
-        console.log(
-          `[TTS] No native voice found for ${utterance.lang}, using default`
-        )
       }
 
       utterance.onstart = () => {
-        console.log('[TTS] Speech synthesis started')
+        // Set a timeout to prevent TTS from hanging
+        const timeoutId = setTimeout(() => {
+          if (isSpeakingRef.current && currentUtteranceRef.current === utterance) {
+            console.warn('TTS timeout, forcing completion')
+            synth.cancel()
+            isSpeakingRef.current = false
+            currentUtteranceRef.current = null
+            setTimeout(processTTSQueue, 100)
+          }
+        }, 15000) // 15 second timeout
+        
+        utterance.timeoutId = timeoutId
       }
 
       utterance.onend = () => {
-        console.log('[TTS] Speech synthesis completed')
+        // Clear timeout
+        if (utterance.timeoutId) {
+          clearTimeout(utterance.timeoutId)
+        }
+        
         isSpeakingRef.current = false
         currentUtteranceRef.current = null
-        // Process next item in queue
-        setTimeout(processTTSQueue, 50)
+        setTimeout(processTTSQueue, 100)
       }
 
       utterance.onerror = error => {
-        console.error('[TTS] Speech synthesis error:', error)
+        console.error('TTS error:', error.error || error)
+        
+        // Clear timeout
+        if (utterance.timeoutId) {
+          clearTimeout(utterance.timeoutId)
+        }
+        
         isSpeakingRef.current = false
         currentUtteranceRef.current = null
-        // Process next item in queue even on error
-        setTimeout(processTTSQueue, 50)
+        
+        // Enhanced error recovery
+        if (error.error === 'synthesis-failed' || error.error === 'synthesis-unavailable' || error.error === 'interrupted') {
+          // Clear all speech synthesis state
+          try {
+            synth.cancel()
+            synth.resume()
+          } catch (e) {
+            console.warn('Error clearing synth state:', e)
+          }
+          
+          // Re-add the failed item to the front of the queue for retry
+          if (nextItem && nextItem.text) {
+            ttsQueueRef.current.unshift({
+              ...nextItem,
+              retryCount: (nextItem.retryCount || 0) + 1
+            })
+            
+            // Only retry up to 3 times
+            if ((nextItem.retryCount || 0) < 3) {
+              setTimeout(() => {
+                processTTSQueue()
+              }, 1000)
+            } else {
+              console.warn('TTS max retries reached')
+              setTimeout(processTTSQueue, 100)
+            }
+          }
+        } else {
+          setTimeout(processTTSQueue, 100)
+        }
       }
 
-      currentUtteranceRef.current = utterance
-      synth.speak(utterance)
+      // Enhanced synthesis initialization
+      try {
+        // Clear any existing utterances first
+        synth.cancel()
+        
+        // Ensure synth is in a good state
+        if (synth.paused) {
+          synth.resume()
+        }
+        
+        currentUtteranceRef.current = utterance
+        
+        // Add a delay and ensure synth is ready before speaking
+        setTimeout(() => {
+          try {
+            // Final check and clear before speaking
+            if (synth.speaking || synth.pending) {
+              synth.cancel()
+            }
+            
+            // Wait a moment for cancel to complete
+            setTimeout(() => {
+              synth.speak(utterance)
+            }, 100)
+            
+          } catch (speakError) {
+            console.error('TTS speak error:', speakError)
+            isSpeakingRef.current = false
+            currentUtteranceRef.current = null
+            setTimeout(processTTSQueue, 100)
+          }
+        }, 200)
+        
+      } catch (initError) {
+        console.error('[TTS] Error initializing speech synthesis:', initError)
+        isSpeakingRef.current = false
+        currentUtteranceRef.current = null
+        setTimeout(processTTSQueue, 100)
+      }
     }
 
     // ===== OPTIMIZATION #3: TEXT-ONLY MODE with Client-Side TTS =====
@@ -566,9 +683,7 @@ const useAudioProcessing = (
       // Add to TTS queue
       if (text?.translated && targetLanguage) {
         try {
-          console.log('[TTS] Adding to queue for client-side speech synthesis')
-
-          // Map language codes to speech synthesis voices
+          // Enhanced language mapping for better voice support
           const languageMap = {
             en: 'en-US',
             es: 'es-ES',
@@ -578,26 +693,42 @@ const useAudioProcessing = (
             zh: 'zh-CN',
             ja: 'ja-JP',
             ar: 'ar-SA',
-            pt: 'pt-BR',
-            ru: 'ru-RU'
+            pt: 'pt-PT',
+            ru: 'ru-RU',
+            it: 'it-IT',
+            nl: 'nl-NL',
+            sv: 'sv-SE',
+            no: 'nb-NO',
+            da: 'da-DK',
+            fi: 'fi-FI',
+            pl: 'pl-PL',
+            tr: 'tr-TR',
+            ko: 'ko-KR'
           }
 
-          const lang = languageMap[targetLanguage] || targetLanguage
+          const lang = languageMap[targetLanguage] || `${targetLanguage}-${targetLanguage.toUpperCase()}`
 
-          // Add to queue
-          ttsQueueRef.current.push({
-            text: text.translated,
-            lang: lang,
-            requestId: requestId
-          })
+          // Validate text before adding to queue
+          const cleanText = text.translated.trim()
+          if (cleanText && cleanText.length > 0) {
+            ttsQueueRef.current.push({
+              text: cleanText,
+              lang: lang,
+              requestId: requestId,
+              timestamp: Date.now()
+            })
 
-          console.log('✅ [TEXT-ONLY] Added to TTS queue, processing...')
-
-          // Start processing if not already speaking
-          processTTSQueue()
+            // Start processing with a small delay to ensure browser is ready
+            setTimeout(() => {
+              if (!isSpeakingRef.current) {
+                processTTSQueue()
+              }
+            }, 200)
+          } else {
+            console.warn('TTS: Empty text, skipping')
+          }
         } catch (error) {
-          console.error('[TTS] Client-side TTS failed:', error)
-          // Fallback: Just display the text without audio
+          console.error('TTS failed:', error)
         }
       }
     }

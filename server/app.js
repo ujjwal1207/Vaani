@@ -22,11 +22,30 @@ const io = initializeSocket(server, allowedOrigins);
 app.use(cors(corsOptions));
 app.use(express.json());
 
+// Add request logging middleware
+app.use((req, res, next) => {
+  console.log(`${req.method} ${req.path}`);
+  next();
+});
+
 // Define routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/chat', require('./routes/chat'));
 app.use('/api/translator', require('./routes/translator'));
+
+// Try to require and mount friends routes with error handling
+try {
+  const friendsRouter = require('./routes/friends');
+  app.use('/api/friends', friendsRouter);
+  console.log('✓ Friends routes loaded successfully');
+} catch (error) {
+  console.error('✗ Error loading friends routes:', error.message);
+  console.error('Stack:', error.stack);
+}
+
 app.use('/api/health', require('./routes/health'));
+
+console.log('Routes registered: /api/auth, /api/chat, /api/translator, /api/friends, /api/health');
 
 // Basic health check
 app.get('/health', (req, res) => {

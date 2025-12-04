@@ -52,18 +52,38 @@ const handleAudioTranslation = (io, socket, users) => {
         return
       }
 
-      // ADDED: Debug log for receiver info
-      console.log('Receiver found:', {
+      // Check if receiver is actually connected
+      const receiverSocket = io.sockets.sockets.get(receiverSocketId)
+      const isReceiverConnected = !!receiverSocket && receiverSocket.connected
+      
+      // ADDED: Enhanced debug log for receiver info
+      console.log('Receiver connection status:', {
         receiverSocketId,
-        receiverUserId: users[receiverSocketId].userId,
-        isReceiverConnected: io.sockets.sockets.has(receiverSocketId)
+        receiverUserId: users[receiverSocketId]?.userId,
+        socketExists: !!receiverSocket,
+        socketConnected: receiverSocket?.connected || false,
+        isReceiverConnected,
+        audioSystemReady: receiverSocket?.audioSystemReady || false
       })
 
-      // Check if receiver's audio system is ready
-      const receiverSocket = io.sockets.sockets.get(receiverSocketId)
-      const isReceiverReady =
-        receiverSocket && receiverSocket.audioSystemReady === true
-      console.log(`Receiver audio system ready: ${isReceiverReady}`)
+      // If receiver is not properly connected, try to notify sender and attempt delivery anyway
+      if (!isReceiverConnected) {
+        console.warn('⚠️ Receiver socket not connected, attempting alternative delivery')
+        
+        // Notify sender about connection issue
+        socket.emit('socketError', {
+          message: 'Receiver may have connection issues, attempting delivery...',
+          requestId,
+          type: 'receiver_connection_warning'
+        })
+      }
+
+      // Check if receiver's audio system is ready (but don't fail if not - just warn)
+      const isReceiverReady = receiverSocket && receiverSocket.audioSystemReady === true
+      
+      if (!isReceiverReady && isReceiverConnected) {
+        console.log('⚠️ Receiver audio system not ready, sending anyway (client will handle)')
+      }
 
       // Convert base64 to buffer
       let audioBuffer
@@ -139,19 +159,58 @@ const handleAudioTranslation = (io, socket, users) => {
         estimatedSaving: '90-95% vs audio'
       })
 
-      // Send text payload to receiver (they hear the translation)
-      if (receiverSocket) {
-        receiverSocket.emit('translatedText', textPayload)
+      // Send text payload to receiver with enhanced delivery
+      let deliverySuccessful = false
+      
+      try {
+        if (receiverSocket && receiverSocket.connected) {
+          // Primary delivery method - direct socket
+          receiverSocket.emit('translatedText', textPayload)
+          deliverySuccessful = true
+          console.log('✅ [TEXT-ONLY] Message delivered via direct socket')
+        } else {
+          // Fallback delivery method - room-based
+          io.to(receiverSocketId).emit('translatedText', textPayload)
+          console.log('📡 [TEXT-ONLY] Message delivered via room broadcast (fallback)')
+          deliverySuccessful = true
+        }
+      } catch (deliveryError) {
+        console.error('❌ [TEXT-ONLY] Message delivery failed:', deliveryError)
+        
+        // Try one more fallback - broadcast to all connected sockets for this user
+        try {
+          const allSockets = io.sockets.sockets
+          for (const [socketId, sock] of allSockets) {
+            if (users[socketId]?.userId === userId && sock.connected) {
+              sock.emit('translatedText', textPayload)
+              deliverySuccessful = true
+              console.log('🔄 [TEXT-ONLY] Message delivered via user broadcast fallback')
+              break
+            }
+          }
+        } catch (fallbackError) {
+          console.error('❌ [TEXT-ONLY] All delivery methods failed:', fallbackError)
+        }
       }
-      io.to(receiverSocketId).emit('translatedText', textPayload)
 
-      // Send acknowledgment to sender
+      // Send acknowledgment to sender with delivery status
       socket.emit('translationComplete', {
-        success: true,
+        success: deliverySuccessful,
+        delivered: deliverySuccessful,
+        receiverConnected: isReceiverConnected,
         requestId,
         timestamp: Date.now(),
         mode: 'text-only'
       })
+
+      // If delivery failed, also send an error notification
+      if (!deliverySuccessful) {
+        socket.emit('socketError', {
+          message: 'Unable to deliver translation - receiver may be disconnected',
+          requestId,
+          type: 'delivery_failed'
+        })
+      }
 
       console.log('[TEXT-ONLY] Translation completed successfully:', {
         originalLength: result.text.original.length,

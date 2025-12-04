@@ -54,7 +54,7 @@ const speechConfigPool = {
     if (this.configs.has(key)) {
       const { config, created } = this.configs.get(key)
       if (Date.now() - created < this.maxAge) {
-        console.log(`[STT Pool] Reusing speech config for ${language}`)
+
         return config
       }
       this.configs.delete(key)
@@ -67,7 +67,7 @@ const speechConfigPool = {
       config,
       created: Date.now()
     })
-    console.log(`[STT Pool] Cached speech config for ${language}`)
+
   },
 
   cleanup () {
@@ -80,7 +80,7 @@ const speechConfigPool = {
       }
     }
     if (cleaned > 0) {
-      console.log(`[STT Pool] Cleaned ${cleaned} expired speech configs`)
+
     }
   }
 }
@@ -91,7 +91,7 @@ setInterval(() => speechConfigPool.cleanup(), 300000)
 // Optimize WAV format validation with minimal checks
 const isValidWavFormat = buffer => {
   if (buffer.length < 44) {
-    console.warn('[STT] Audio buffer too small for WAV format:', buffer.length)
+
     return false
   }
 
@@ -99,12 +99,12 @@ const isValidWavFormat = buffer => {
   const waveHeader = buffer.slice(8, 12).toString('ascii')
 
   if (riffHeader !== 'RIFF') {
-    console.warn(`[STT] Invalid RIFF header: "${riffHeader}" (expected "RIFF")`)
+
     return false
   }
 
   if (waveHeader !== 'WAVE') {
-    console.warn(`[STT] Invalid WAVE header: "${waveHeader}" (expected "WAVE")`)
+
     return false
   }
 
@@ -194,7 +194,7 @@ const speechToText = async (audioData, sourceLanguage, maxRetries = 2) => {
       let speechConfig = speechConfigPool.get(sourceLanguage)
 
       if (!speechConfig) {
-        console.log(`[STT] Creating new speech config for ${sourceLanguage}`)
+
         speechConfig = sdk.SpeechConfig.fromSubscription(
           SPEECH_KEY,
           SPEECH_REGION
@@ -244,13 +244,13 @@ const speechToText = async (audioData, sourceLanguage, maxRetries = 2) => {
           if (e.result.reason === sdk.ResultReason.RecognizedSpeech) {
             const text = e.result.text.trim()
             if (text) {
-              console.log(`[STT] Recognized speech: "${text}"`)
+
               recognizedText += ' ' + text
             } else {
-              console.log('[STT] Recognized event but text is empty')
+
             }
           } else if (e.result.reason === sdk.ResultReason.NoMatch) {
-            console.log('[STT] NoMatch reason - speech could not be recognized')
+
             const noMatchDetail = sdk.NoMatchDetails.fromResult(e.result)
             console.log(
               `[STT] NoMatch details - Reason: ${
@@ -284,14 +284,14 @@ const speechToText = async (audioData, sourceLanguage, maxRetries = 2) => {
               reject(new Error(`Recognition error: ${e.errorDetails}`))
             }
           } else {
-            console.log('[STT] Recognition canceled but not due to error')
+
           }
 
           stopRecognition()
         }
 
         recognizer.sessionStopped = () => {
-          console.log('[STT] Session stopped')
+
           stopRecognition()
         }
 

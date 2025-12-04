@@ -8,6 +8,7 @@ import ContactList from "../components/ContactList";
 import MessageSection from "../components/MessageSection";
 import socketManager from "../utils/socketManager";
 import Loader from "../components/Loader";
+import { chatApi } from "../services/Api";
 
 // API base URL
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
@@ -119,6 +120,16 @@ const Dashboard = () => {
 
     fetchUserData();
   }, [navigate]);
+
+  // Update user's preferred language when currentLanguage changes
+  useEffect(() => {
+    if (user && currentLanguage && user.preferredLanguage !== currentLanguage) {
+      setUser(prevUser => ({
+        ...prevUser,
+        preferredLanguage: currentLanguage
+      }));
+    }
+  }, [currentLanguage, user]);
 
   // Separate socket initialization function
   const initializeSocket = (token) => {
@@ -381,29 +392,23 @@ const Dashboard = () => {
     }
   };
 
-  // Fetch users
+  // Fetch users (now returns only friends/contacts)
   const fetchUsers = async (currentUser = user) => {
     try {
       const res = await axios.get(`${API_URL}/api/auth/users`);
       console.log("Current user ID:", currentUser?._id);
       console.log(
-        "All users from API:",
+        "User's contacts from API:",
         res.data.map((u) => ({ id: u._id, name: u.username }))
       );
 
-      const filteredUsers = res.data.filter((u) => u._id !== currentUser?._id);
-      console.log(
-        "Filtered users (excluding current user):",
-        filteredUsers.map((u) => ({ id: u._id, name: u.username }))
-      );
-
-      const mappedUsers = filteredUsers.map((u) => ({
+      const mappedUsers = res.data.map((u) => ({
         id: u._id,
-        name: u.username,
+        name: u.username || 'Unknown',
         socketId: u.socketId,
         status: u.status === "online" && u.socketId ? "online" : "offline",
         lastSeen: u.lastActive ? new Date(u.lastActive) : new Date(),
-        avatar: u.username.charAt(0).toUpperCase(),
+        avatar: (u.username && u.username.charAt(0).toUpperCase()) || 'U',
         preferredLanguage: u.preferredLanguage,
       }));
 
@@ -431,6 +436,45 @@ const Dashboard = () => {
     } catch (error) {
       console.error("Error fetching users:", error);
       throw error;
+    }
+  };
+
+  // Handle adding new user to contacts
+  const handleUserAdded = (newUser) => {
+    setUsers(prevUsers => {
+      // Check if user already exists
+      const exists = prevUsers.some(u => u.id === newUser.id);
+      if (exists) return prevUsers;
+      
+      // Add new user to the list
+      return [...prevUsers, newUser];
+    });
+  };
+
+  // Handle deleting conversation
+  const handleDeleteConversation = async (type, id) => {
+    try {
+      await chatApi.deleteConversation(type, id);
+      
+      // Clear messages if the deleted conversation is currently selected
+      if (type === 'user' && selectedUser?.id === id) {
+        setSelectedUser(null);
+        setMessages([]);
+      } else if (type === 'room' && selectedRoom === id) {
+        setSelectedRoom(null);
+        setMessages([]);
+      }
+      
+      // Refresh the conversation list
+      if (type === 'user') {
+        fetchUsers();
+      } else if (type === 'room') {
+        fetchRooms();
+      }
+      
+      console.log(`${type} conversation deleted successfully`);
+    } catch (error) {
+      console.error('Error deleting conversation:', error);
     }
   };
 
@@ -1099,6 +1143,9 @@ const Dashboard = () => {
           selectRoom={selectRoom}
           createRoom={createRoom}
           showSidebar={showSidebar}
+          currentUserId={user?._id}
+          onUserAdded={handleUserAdded}
+          onDeleteConversation={handleDeleteConversation}
         />
 
         <MessageSection

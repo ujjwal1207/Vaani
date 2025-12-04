@@ -2,11 +2,6 @@ const { speechToText } = require('./speechToTextModule')
 const { textToSpeech } = require('./textToSpeechModule')
 const { translateText, translateBatch } = require('./translator')
 
-// Cache frequently used regex patterns
-const PUNCTUATION_REGEX = /[.!?]$/
-const VALID_WAV_HEADER = 'RIFF'
-
-// Reusable empty default result object
 const DEFAULT_RESULT = Object.freeze({
   text: { original: '', translated: '' },
   audio: null,
@@ -47,7 +42,6 @@ const translateSpeechTextOnly = async (
     const isSameLanguage = normalizedSourceLang === normalizedTargetLang
 
     // 1. Speech to text (required)
-    console.log('[TEXT-ONLY] Running STT only, skipping server TTS')
     const { text: originalText, error: sttError } = await performSpeechToText(
       audioBuffer,
       normalizedSourceLang

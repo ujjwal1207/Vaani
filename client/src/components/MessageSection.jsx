@@ -1,7 +1,10 @@
-import React, { useRef, useEffect } from "react";
+import React, { useRef, useEffect, useState } from "react";
 import { useTranslation } from "../contexts/TranslationContext";
 import CallButtons from "./CallButtons";
 import VideoCall from "./VideoCall";
+import TranslateButton from "./TranslateButton";
+import MessageTranslateButton from "./MessageTranslateButton";
+import { getMessageDisplayText, formatLanguageDirection } from "../utils/translationUtils";
 import callSoundPlayer from "../utils/callSounds";
 
 const MessageSection = ({
@@ -32,10 +35,13 @@ const MessageSection = ({
   peerConnection,
   socket,
 }) => {
-  const { t } = useTranslation();
+  const { t, currentLanguage } = useTranslation();
   const fileInputRef = useRef(null);
   const messageInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+  
+  // State for managing translated messages
+  const [translatedMessages, setTranslatedMessages] = useState(new Map());
 
   // Update scroll to bottom function to be instant
   const scrollToBottom = () => {
@@ -51,6 +57,36 @@ const MessageSection = ({
   useEffect(() => {
     scrollToBottom();
   }, []);
+
+  // Clear translated messages when language changes
+  useEffect(() => {
+    setTranslatedMessages(new Map());
+  }, [currentLanguage]);
+
+  // Handle bulk translation completion
+  const handleTranslationComplete = (translations) => {
+    const newTranslatedMessages = new Map(translatedMessages);
+    
+    translations.forEach(({ messageId, translation, error }) => {
+      if (translation && !error) {
+        newTranslatedMessages.set(messageId, translation);
+      }
+    });
+    
+    setTranslatedMessages(newTranslatedMessages);
+  };
+
+  // Handle individual message translation update
+  const handleMessageTranslationUpdate = (updatedMessage) => {
+    const newTranslatedMessages = new Map(translatedMessages);
+    const preferredLanguage = user?.preferredLanguage || 'en';
+    
+    if (updatedMessage.translations && updatedMessage.translations[preferredLanguage]) {
+      newTranslatedMessages.set(updatedMessage._id, updatedMessage.translations[preferredLanguage]);
+    }
+    
+    setTranslatedMessages(newTranslatedMessages);
+  };
 
   // Add useEffect hook for playing ringtone
   useEffect(() => {
@@ -116,8 +152,7 @@ const MessageSection = ({
   };
 
   const hasActiveConversation = Boolean(selectedUser || selectedRoom);
-  const preferredLanguage =
-    user && user.preferredLanguage ? user.preferredLanguage : "en";
+  const preferredLanguage = currentLanguage || "en";
   const languageDirectionLabel = (fromLang) =>
     `${(
       fromLang || "auto"
@@ -129,84 +164,95 @@ const MessageSection = ({
       : t("offline") || "Offline"
     : t("selectAContact") || "Select a contact to get started";
 
+
+
   return (
     <main
       className="flex-1 flex flex-col h-full overflow-hidden"
       style={{ background: "transparent" }}
     >
-      <div className="relative flex-1 flex flex-col">
-        <div className="px-6 pt-6">
-          <div
-            className="flex items-center justify-between rounded-3xl px-6 py-4"
-            style={{
-              background: "var(--surface-card)",
-              border: "1px solid var(--panel-border)",
-              backdropFilter: "blur(var(--panel-blur))",
-            }}
-          >
-            <div className="flex items-center space-x-4">
-              {selectedUser ? (
-                <div className="relative">
-                  <div
-                    className="w-12 h-12 rounded-full text-white flex items-center justify-center text-lg font-semibold"
-                    style={{
-                      background:
-                        "linear-gradient(135deg, rgba(79, 70, 229, 0.28) 0%, rgba(56, 189, 248, 0.24) 100%)",
-                      border: "1px solid rgba(99, 102, 241, 0.45)",
-                    }}
-                  >
-                    {selectedUser.avatar}
+      <div className="relative flex-1 flex flex-col h-full">
+        {/* Always show conversation header when there's an active conversation */}
+        {hasActiveConversation && (
+          <div className="px-6 pt-6 flex-shrink-0">
+            <div
+              className="conversation-header flex items-center justify-between rounded-3xl px-6 py-4"
+              style={{
+                background: "var(--surface-card)",
+                border: "1px solid var(--panel-border)",
+                backdropFilter: "blur(var(--panel-blur)",
+              }}
+            >
+              <div className="flex items-center space-x-4">
+                {selectedUser ? (
+                  <div className="relative">
+                    <div
+                      className="w-12 h-12 rounded-full text-white flex items-center justify-center text-lg font-semibold"
+                      style={{
+                        background:
+                          "linear-gradient(135deg, rgba(79, 70, 229, 0.28) 0%, rgba(56, 189, 248, 0.24) 100%)",
+                        border: "1px solid rgba(99, 102, 241, 0.45)",
+                      }}
+                    >
+                      {selectedUser.avatar || selectedUser.name?.charAt(0)?.toUpperCase()}
+                    </div>
+                    {selectedUser.status === "online" && (
+                      <span className="status-dot online absolute -bottom-1 -right-1 border-2 border-white/80"></span>
+                    )}
                   </div>
-                  {selectedUser.status === "online" && (
-                    <span className="status-dot online absolute -bottom-1 -right-1 border-2 border-white/80"></span>
-                  )}
-                </div>
-              ) : (
-                <div className="w-12 h-12 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/70">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    className="h-6 w-6"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/70">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="h-6 w-6"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={1.5}
+                        d="M12 11c1.656 0 3-1.567 3-3.5S13.656 4 12 4 9 5.567 9 7.5 10.344 11 12 11zm0 2c-2.685 0-8 1.343-8 4v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17c0-2.657-5.315-4-8-4z"
+                      />
+                    </svg>
+                  </div>
+                )}
+                <div>
+                  <h2
+                    className="text-xl font-semibold"
+                    style={{ color: "var(--text-primary)" }}
                   >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.5}
-                      d="M12 11c1.656 0 3-1.567 3-3.5S13.656 4 12 4 9 5.567 9 7.5 10.344 11 12 11zm0 2c-2.685 0-8 1.343-8 4v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17c0-2.657-5.315-4-8-4z"
-                    />
-                  </svg>
+                    {conversationTitle}
+                  </h2>
+                  <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+                    {conversationStatus}
+                  </p>
+                </div>
+              </div>
+
+              {selectedUser && !isCallActive && (
+                <div className="flex items-center space-x-3">
+                  <TranslateButton
+                    messages={messages}
+                    onTranslationComplete={handleTranslationComplete}
+                    currentUserId={user?._id}
+                    preferredLanguage={preferredLanguage}
+                  />
+                  <CallButtons
+                    onAudioCall={() => startCall("audio")}
+                    onVideoCall={() => startCall("video")}
+                  />
                 </div>
               )}
-              <div>
-                <h2
-                  className="text-xl font-semibold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {conversationTitle}
-                </h2>
-                <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-                  {conversationStatus}
-                </p>
-              </div>
             </div>
-
-            {selectedUser && !isCallActive && (
-              <div className="flex items-center space-x-3">
-                <CallButtons
-                  onAudioCall={() => startCall("audio")}
-                  onVideoCall={() => startCall("video")}
-                />
-              </div>
-            )}
           </div>
-        </div>
+        )}
 
-        <div className="flex-1 flex flex-col px-6 pb-6 gap-4">
+        <div className={`flex-1 flex flex-col gap-4 min-h-0 ${hasActiveConversation ? 'px-6 pb-6' : 'p-6'}`}>
           {isCallActive && (
             <div
-              className="rounded-3xl overflow-hidden animate-fadeIn"
+              className="rounded-3xl overflow-hidden animate-fadeIn flex-shrink-0"
               style={{
                 border: "1px solid var(--panel-border)",
                 background: "var(--call-surface-bg)",
@@ -231,16 +277,16 @@ const MessageSection = ({
           )}
 
           {hasActiveConversation ? (
-            <>
+            <div className="message-container">
               <div
-                className="flex-1 overflow-hidden rounded-3xl"
+                className="message-content-area flex-1 flex flex-col overflow-hidden rounded-3xl"
                 style={{
                   border: "1px solid var(--panel-border)",
                   background: "var(--panel-bg)",
                   backdropFilter: "blur(var(--panel-blur))",
                 }}
               >
-                <div className="h-full overflow-y-auto px-6 py-6 space-y-5 chat-feed">
+                <div className="chat-feed px-6 py-6 space-y-5">
                   {messages.length === 0 && (
                     <div
                       className="text-center py-10 text-sm"
@@ -253,27 +299,9 @@ const MessageSection = ({
                   {messages.map((msg, index) => {
                     const isCurrentUser =
                       msg.sender?._id === user._id || msg.sender === user._id;
-                    const baseContent = msg.content || "";
-                    const originalContent = msg.originalContent || baseContent;
-
-                    const translatedContent =
-                      msg.translatedContent ||
-                      (baseContent &&
-                      originalContent &&
-                      baseContent !== originalContent
-                        ? baseContent
-                        : null) ||
-                      (msg.translations &&
-                        typeof msg.translations === "object" &&
-                        msg.translations[preferredLanguage]) ||
-                      null;
-
-                    const displayText =
-                      translatedContent || baseContent || originalContent;
-                    const showOriginal =
-                      translatedContent &&
-                      originalContent &&
-                      translatedContent !== originalContent;
+                    // Use utility function to get message display text
+                    const messageDisplay = getMessageDisplayText(msg, preferredLanguage, translatedMessages);
+                    const { displayText, originalContent, translatedContent, showOriginal } = messageDisplay;
                     const senderName = isCurrentUser
                       ? t("you")
                       : msg.sender?.username || t("unknown");
@@ -312,16 +340,24 @@ const MessageSection = ({
                           {showOriginal && (
                             <div className="message-original">
                               <span className="language-chip">
-                                {languageDirectionLabel(msg.originalLanguage)}
+                                {formatLanguageDirection(msg.originalLanguage, preferredLanguage)}
                               </span>
                               <span>{originalContent}</span>
                             </div>
                           )}
 
                           <div className="message-meta">
-                            <span className="message-timestamp">
-                              {formatTime(msg.timestamp)}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="message-timestamp">
+                                {formatTime(msg.timestamp)}
+                              </span>
+                              <MessageTranslateButton
+                                message={msg}
+                                onTranslationUpdate={handleMessageTranslationUpdate}
+                                preferredLanguage={preferredLanguage}
+                                size="small"
+                              />
+                            </div>
                             {isCurrentUser && (
                               <span
                                 className={`message-status ${
@@ -375,7 +411,7 @@ const MessageSection = ({
                   e.preventDefault();
                   sendMessage();
                 }}
-                className="message-input-container"
+                className="message-input-container flex-shrink-0"
               >
                 <label
                   htmlFor="file-input"
@@ -438,7 +474,7 @@ const MessageSection = ({
                   </svg>
                 </button>
               </form>
-            </>
+            </div>
           ) : (
             <ConversationEmptyState t={t} />
           )}
@@ -549,7 +585,7 @@ const MessageSection = ({
 export default MessageSection;
 
 const ConversationEmptyState = ({ t }) => (
-  <div className="flex-1 flex flex-col items-center justify-center rounded-3xl border border-white/5 bg-white/5/70 backdrop-blur-xl shadow-inner px-10 text-center space-y-4 animate-fadeIn">
+  <div className="flex-1 flex flex-col items-center justify-center rounded-3xl border border-white/5 bg-white/5/70 backdrop-blur-xl shadow-inner px-10 text-center space-y-6 animate-fadeIn">
     <div className="w-20 h-20 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-white/80">
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -566,7 +602,7 @@ const ConversationEmptyState = ({ t }) => (
         />
       </svg>
     </div>
-    <div>
+    <div className="space-y-3">
       <h3
         className="text-lg font-semibold"
         style={{ color: "var(--text-primary)" }}
@@ -575,8 +611,16 @@ const ConversationEmptyState = ({ t }) => (
       </h3>
       <p className="text-sm leading-6" style={{ color: "var(--text-muted)" }}>
         {t("selectContactHint") ||
-          "Choose a contact or room to begin a translated conversation."}
+          "👈 Select a contact from the sidebar to start chatting"}
       </p>
+      <div className="mt-4 p-4 rounded-xl bg-white/5 border border-white/10">
+        <p className="text-xs leading-5" style={{ color: "var(--text-muted)" }}>
+          Once you select a contact, you'll see:
+          <br />• Translation tools for multilingual chat
+          <br />• Voice and video call buttons
+          <br />• Message history and typing indicators
+        </p>
+      </div>
     </div>
   </div>
 );

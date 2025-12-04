@@ -525,6 +525,9 @@ header {
 .chat-feed {
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
 }
 
 .chat-feed::-webkit-scrollbar {
@@ -538,6 +541,31 @@ header {
 .chat-feed::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.3);
   border-radius: 9999px;
+}
+
+/* Ensure conversation header is visible */
+.conversation-header {
+  z-index: 10;
+  position: relative;
+  display: flex !important;
+  visibility: visible !important;
+}
+
+/* Fix message container layout */
+.message-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.message-content-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 @keyframes messageSlideIn {
@@ -1207,6 +1235,103 @@ header {
   color: var(--text-primary) !important;
 }
 
+/* Translation Components */
+.translate-button {
+  font-family: var(--font-sans) !important;
+}
+
+.translate-button:disabled {
+  cursor: not-allowed !important;
+  opacity: 0.6 !important;
+}
+
+.message-translate-controls {
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.message-bubble:hover .message-translate-controls {
+  opacity: 1;
+}
+
+.message-translate-btn,
+.message-original-toggle {
+  font-family: var(--font-sans) !important;
+}
+
+.message-translate-btn:disabled {
+  cursor: not-allowed !important;
+  opacity: 0.3 !important;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Message Container Layout Fixes */
+.chat-feed {
+  min-height: 0;
+  height: 100%;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+  scroll-behavior: smooth;
+}
+
+.chat-feed::-webkit-scrollbar {
+  width: 6px;
+}
+
+.chat-feed::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-feed::-webkit-scrollbar-thumb {
+  background-color: var(--border-color);
+  border-radius: 3px;
+}
+
+.chat-feed::-webkit-scrollbar-thumb:hover {
+  background-color: var(--border-strong);
+}
+
+/* Message Input Container */
+.message-input-container {
+  margin-top: auto;
+  flex-shrink: 0;
+}
+
+/* Conversation Layout */
+.message-section-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.conversation-header {
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.messages-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 /* Typing Indicator */
 .typing-indicator {
   display: flex;
@@ -1325,4 +1450,52 @@ video {
   width: 45%;
   height: auto;
   background-color: black;
+}
+
+/* Add Friends Modal Styles */
+.modal-overlay {
+  background-color: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  animation: fadeIn 0.2s ease-out;
+}
+
+.modal-content {
+  animation: slideUpScale 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUpScale {
+  from { 
+    opacity: 0;
+    transform: translate(-50%, -40%) scale(0.9);
+  }
+  to { 
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Contact card hover effects */
+.contact-card:hover {
+  background: var(--card-hover-bg, rgba(255, 255, 255, 0.05)) !important;
+  transform: translateY(-1px);
+}
+
+/* Button hover effects for add friends modal */
+.add-contact-button {
+  transition: all 0.2s ease;
+}
+
+.add-contact-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.add-contact-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }

@@ -9,7 +9,8 @@
     "dev": "nodemon app.js",
     "lint": "eslint .",
     "build": "echo \"Build complete\"",
-    "postinstall": "npm run build"
+    "postinstall": "npm run build",
+    "migrate": "node migrations/migrateFriendRequests.js"
   },
   "engines": {
     "node": "20.x"

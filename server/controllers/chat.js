@@ -93,7 +93,7 @@ const saveMessage = async (req, res) => {
         const userLang = user.preferredLanguage;
         if (userLang && userLang !== originalLanguage && !newMessage.translations.has(userLang)) {
           try {
-            const translated = await translateText(content, userLang);
+            const translated = await translateText(content, originalLanguage, userLang);
             newMessage.translations.set(userLang, translated);
           } catch (err) {
             console.error(`Failed to translate to ${userLang}:`, err);
@@ -109,7 +109,7 @@ const saveMessage = async (req, res) => {
       if (receiver && receiver.preferredLanguage && receiver.preferredLanguage !== originalLanguage) {
         try {
           // Translate the message to receiver's language
-          const translated = await translateText(content, receiver.preferredLanguage);
+          const translated = await translateText(content, originalLanguage, receiver.preferredLanguage);
           newMessage.translations.set(receiver.preferredLanguage, translated);
         } catch (err) {
           console.error(`Failed to translate to ${receiver.preferredLanguage}:`, err);
@@ -163,8 +163,8 @@ const translateMessage = async (req, res) => {
       return res.status(400).json({ error: 'No content to translate' });
     }
     
-    // Translate the message
-    const translatedText = await translateText(textToTranslate, targetLanguage);
+    // Translate the message (auto-detect source language)
+    const translatedText = await translateText(textToTranslate, 'auto', targetLanguage);
     
     // Update message with new translation
     if (!message.translations) {

@@ -187,13 +187,24 @@ export const chatApi = {
   },
   sendMessage: (messageData) => api.post('/api/chat/message', messageData),
   getRooms: () => api.get('/api/chat/rooms'),
-  createRoom: (roomData) => api.post('/api/chat/room', roomData)
+  createRoom: (roomData) => api.post('/api/chat/room', roomData),
+  deleteConversation: (type, id) => api.delete('/api/chat/conversation', { data: { type, id } })
 };
 
 // Translator API
 export const translatorApi = {
   translate: (text, targetLanguage) => 
     api.post('/api/translator/translate', { text, targetLanguage })
+};
+
+// Friends API
+export const friendsApi = {
+  getFriends: () => api.get('/api/friends'),
+  searchUsers: (query) => api.get(`/api/friends/search?q=${encodeURIComponent(query)}`),
+  sendFriendRequest: (userId) => api.post('/api/friends/request', { userId }),
+  acceptFriendRequest: (userId) => api.post('/api/friends/accept', { userId }),
+  declineFriendRequest: (userId) => api.post('/api/friends/decline', { userId }),
+  removeFriend: (userId) => api.delete(`/api/friends/${userId}`)
 };
 
 // Export service state for components that need to check availability

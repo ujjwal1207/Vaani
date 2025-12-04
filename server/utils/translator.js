@@ -35,7 +35,7 @@ const translatorClient = axios.create({
   maxRedirects: 0 // Disable redirects for speed
 })
 
-console.log('[Translator] HTTP connection pooling enabled with keep-alive')
+
 
 // Cache translation results for identical requests
 const translationCache = new Map()
@@ -126,7 +126,7 @@ const translateText = async (text, sourceLanguage, targetLanguage) => {
   if (translationCache.has(cacheKey)) {
     const { result, timestamp } = translationCache.get(cacheKey)
     if (Date.now() - timestamp < CACHE_TTL) {
-      console.log('Translation cache hit')
+
       return result
     }
     // Expired cache entry
@@ -137,12 +137,19 @@ const translateText = async (text, sourceLanguage, targetLanguage) => {
     // For very short texts, use a simpler request structure
     const payload = [{ text }]
 
+    // Build parameters - don't include 'from' if it's 'auto' for auto-detection
+    const params = {
+      'api-version': '3.0',
+      to: targetLanguage
+    }
+    
+    // Only add 'from' parameter if sourceLanguage is specified and not 'auto'
+    if (sourceLanguage && sourceLanguage !== 'auto') {
+      params.from = sourceLanguage
+    }
+
     const response = await translatorClient.post('/translate', payload, {
-      params: {
-        'api-version': '3.0',
-        from: sourceLanguage,
-        to: targetLanguage
-      }
+      params: params
     })
 
     // Use optional chaining for more concise error handling
