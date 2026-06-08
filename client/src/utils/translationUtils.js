@@ -116,15 +116,9 @@ export const getMessageDisplayText = (message, preferredLanguage, translatedMess
   const baseContent = message.content || '';
   const originalContent = message.originalContent || baseContent;
   
-  // Check for translated content from state first, then from message object
-  const stateTranslation = translatedMessages.get(message._id);
-  const translatedContent = 
-    stateTranslation ||
-    message.translatedContent ||
-    (message.translations &&
-     typeof message.translations === 'object' &&
-     message.translations[preferredLanguage]) ||
-    null;
+  // Only use explicit, user-triggered translations stored in local UI state.
+  // This keeps incoming messages in their original form until the user clicks translate.
+  const translatedContent = translatedMessages.get(message._id) || null;
   
   return {
     displayText: translatedContent || baseContent || originalContent,

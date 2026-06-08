@@ -2,7 +2,7 @@
 
 // Language code mapping for Speech-to-Text
 const languageCodeMap = {
-  en: 'en-US',
+  en: 'en-IN',
   hi: 'hi-IN',
   bn: 'bn-IN',
   te: 'te-IN',
@@ -12,17 +12,7 @@ const languageCodeMap = {
   kn: 'kn-IN',
   ml: 'ml-IN',
   pa: 'pa-IN',
-  or: 'or-IN',
-  as: 'as-IN',
   ur: 'ur-IN',
-  sa: 'sa-IN',
-  sd: 'sd-IN',
-  ne: 'ne-NP',
-  si: 'si-LK',
-  kok: 'kok-IN',
-  doi: 'doi-IN',
-  mai: 'mai-IN',
-  bho: 'bho-IN',
   es: 'es-ES',
   fr: 'fr-FR',
   de: 'de-DE',
@@ -39,19 +29,38 @@ const languageCodeMap = {
   fi: 'fi-FI',
   pl: 'pl-PL',
   tr: 'tr-TR',
-  ko: 'ko-KR'
+  ko: 'ko-KR',
+  id: 'id-ID',
+  vi: 'vi-VN',
+  th: 'th-TH',
+  cs: 'cs-CZ',
+  el: 'el-GR',
+  hu: 'hu-HU',
+  ro: 'ro-RO',
+  uk: 'uk-UA',
+  fil: 'fil-PH',
+  ms: 'ms-MY'
 };
 
 // Language mapping for Text-to-Speech voices
 const ttsLanguageMap = {
-  en: 'en-US',
+  en: 'en-IN',
   es: 'es-ES',
   hi: 'hi-IN',
+  bn: 'bn-IN',
+  te: 'te-IN',
+  mr: 'mr-IN',
+  ta: 'ta-IN',
+  gu: 'gu-IN',
+  kn: 'kn-IN',
+  ml: 'ml-IN',
+  pa: 'pa-IN',
+  ur: 'ur-IN',
   fr: 'fr-FR',
   de: 'de-DE',
   zh: 'zh-CN',
   ja: 'ja-JP',
-  ar: 'ar-SA',
+  ar: 'ar-XA',
   pt: 'pt-PT',
   ru: 'ru-RU',
   it: 'it-IT',
@@ -62,7 +71,17 @@ const ttsLanguageMap = {
   fi: 'fi-FI',
   pl: 'pl-PL',
   tr: 'tr-TR',
-  ko: 'ko-KR'
+  ko: 'ko-KR',
+  id: 'id-ID',
+  vi: 'vi-VN',
+  th: 'th-TH',
+  cs: 'cs-CZ',
+  el: 'el-GR',
+  hu: 'hu-HU',
+  ro: 'ro-RO',
+  uk: 'uk-UA',
+  fil: 'fil-PH',
+  ms: 'ms-MY'
 };
 
 // Language normalization

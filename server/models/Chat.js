@@ -40,4 +40,14 @@ const chatSchema = new mongoose.Schema({
   }
 });
 
-module.exports = mongoose.model('Chat', chatSchema); 
+// ---- Indexes for common query patterns ----
+// Direct message history: find({ sender, receiver }).sort({ timestamp: -1 })
+// Reversed pairs (B→A) are caught by a separate compound index below.
+chatSchema.index({ sender: 1, receiver: 1, timestamp: -1 });
+chatSchema.index({ receiver: 1, sender: 1, timestamp: -1 });
+// Room/group chat history: find({ room }).sort({ timestamp: -1 })
+chatSchema.index({ room: 1, timestamp: -1 });
+// Global feed / undelivered-message scans
+chatSchema.index({ timestamp: -1 });
+
+module.exports = mongoose.model('Chat', chatSchema);

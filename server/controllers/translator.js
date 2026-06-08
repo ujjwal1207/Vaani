@@ -41,12 +41,28 @@ exports.getLanguages = async (req, res) => {
     })
 
     // Filter and format the languages
+    // Only include languages with strong Azure Speech capabilities (STT + TTS)
+    const SPEECH_SUPPORTED_LANGUAGES = new Set([
+      'af', 'am', 'ar', 'bg', 'bn', 'bs', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'es',
+      'et', 'eu', 'fa', 'fi', 'fil', 'fr', 'ga', 'gl', 'gu', 'he', 'hi', 'hr', 'hu', 'id',
+      'is', 'it', 'ja', 'jv', 'ka', 'kk', 'km', 'kn', 'ko', 'lo', 'lt', 'lv', 'mk', 'ml',
+      'mn', 'mr', 'ms', 'mt', 'my', 'nb', 'ne', 'nl', 'no', 'pa', 'pl', 'ps', 'pt', 'ro',
+      'ru', 'sk', 'sl', 'so', 'sq', 'sr', 'su', 'sv', 'sw', 'ta', 'te', 'th', 'tr', 'uk',
+      'ur', 'uz', 'vi', 'zu'
+    ]);
+
     const languages = {}
     Object.entries(response.data.translation).forEach(([code, details]) => {
-      languages[code] = {
-        name: details.name,
-        nativeName: details.nativeName,
-        dir: details.dir
+      const baseCode = code.toLowerCase().split('-')[0];
+      
+      const isChinese = code.toLowerCase().startsWith('zh');
+      
+      if (SPEECH_SUPPORTED_LANGUAGES.has(baseCode) || isChinese) {
+        languages[code] = {
+          name: details.name,
+          nativeName: details.nativeName,
+          dir: details.dir
+        }
       }
     })
 

@@ -1,124 +1,38 @@
-const axios = require('axios')
-const https = require('https')
-const dotenv = require('dotenv')
+// Thin wrapper around the shared translator.js used by chat messages.
+// Keeps the same exported function signature as before so messageHandler.js
+// doesn't need to change.
 
-// Load environment variables
-dotenv.config()
-
-// Azure Translator configuration
-const AZURE_TRANSLATOR_ENDPOINT =
-  process.env.AZURE_TRANSLATOR_ENDPOINT ||
-  'https://api.cognitive.microsofttranslator.com'
-const AZURE_TRANSLATOR_REGION = process.env.AZURE_TRANSLATOR_REGION
-const AZURE_TRANSLATOR_KEY = process.env.AZURE_TRANSLATOR_KEY
-
-// Create HTTPS agent with connection pooling for better performance
-const httpsAgent = new https.Agent({
-  keepAlive: true,
-  maxSockets: 50,
-  maxFreeSockets: 10,
-  timeout: 60000,
-  freeSocketTimeout: 30000,
-  scheduling: 'lifo'
-})
-
-// Create axios instance with pooled connections
-const translatorClient = axios.create({
-  baseURL: AZURE_TRANSLATOR_ENDPOINT,
-  httpsAgent: httpsAgent,
-  headers: {
-    'Ocp-Apim-Subscription-Key': AZURE_TRANSLATOR_KEY,
-    'Ocp-Apim-Subscription-Region': AZURE_TRANSLATOR_REGION,
-    'Content-type': 'application/json'
-  }
-})
-
-// Log configuration on startup
-// console.log('Azure Translator Configuration:');
-// console.log('Endpoint:', AZURE_TRANSLATOR_ENDPOINT);
-// console.log('Region:', AZURE_TRANSLATOR_REGION);
-// console.log('Key:', AZURE_TRANSLATOR_KEY ? '****' + AZURE_TRANSLATOR_KEY.slice(-4) : 'Not configured');
+const { translateText } = require('./translator')
 
 /**
- * Translates text to target language using Azure Translator
- * @param {string} text - Text to translate
- * @param {string} targetLang - Target language code
- * @returns {Promise<string>} - Translated text
+ * Translates a single chat message into the target language.
+ * Returns the original text unchanged on any failure (chat must never block
+ * delivery on a translation error).
+ *
+ * @param {string} text
+ * @param {string} targetLang  short code ('hi') or BCP-47 ('hi-IN')
+ * @returns {Promise<string>}
  */
 const translateMessageText = async (text, targetLang) => {
   try {
-    // Check if text is undefined or null
-    if (!text) {
-      return ''
+    if (!text) return ''
+    if (!text.trim()) return text
+
+    // No need to translate when the target is missing
+    if (!targetLang) return text
+
+    // Source language is unknown for chat (could be anything) — pass 'auto'
+    // so Google detects it server-side.
+    const translation = await translateText(text, 'auto', targetLang)
+    if (translation && typeof translation === 'string') {
+      console.log(`[Translate] Translated to ${targetLang}: "${translation.substring(0, 50)}${translation.length > 50 ? '…' : ''}"`)
+      return translation
     }
-
-    // Skip translation if target language is English or if text is empty
-    if (targetLang === 'en' || !text.trim()) {
-      return text
-    }
-
-    // Check if required credentials are available
-    if (!AZURE_TRANSLATOR_KEY || !AZURE_TRANSLATOR_REGION) {
-      console.error('Azure Translator credentials not configured:', {
-        key: AZURE_TRANSLATOR_KEY ? 'Present' : 'Missing',
-        region: AZURE_TRANSLATOR_REGION ? 'Present' : 'Missing'
-      })
-      return text
-    }
-
-    // Perform the translation
-    const response = await translatorClient.post(
-      '/translate',
-      [
-        {
-          text: text
-        }
-      ],
-      {
-        params: {
-          'api-version': '3.0',
-          to: targetLang
-        }
-      }
-    )
-
-    if (response.status === 401) {
-      console.error(
-        'Authentication failed with Azure Translator. Please check your API key and region.'
-      )
-      console.error('Request details:', {
-        endpoint: AZURE_TRANSLATOR_ENDPOINT,
-        region: AZURE_TRANSLATOR_REGION,
-        keyLength: AZURE_TRANSLATOR_KEY ? AZURE_TRANSLATOR_KEY.length : 0
-      })
-      return text
-    }
-
-    if (response.status !== 200) {
-      console.error('Translation failed:', response.status, response.statusText)
-      if (response.data && response.data.error) {
-        console.error('Error details:', response.data.error)
-      }
-      return text
-    }
-
-    const translation = response.data[0].translations[0].text
-    console.log(`Translated to ${targetLang}: "${translation}"`)
-    return translation
+    return text
   } catch (error) {
-    console.error('Translation error:', error.message || error)
-    if (error.response) {
-      console.error('Error details:', {
-        status: error.response.status,
-        statusText: error.response.statusText,
-        data: error.response.data
-      })
-    }
-    // Return original text if translation fails
+    console.error('[Translate] Message translation error:', error.message || error)
     return text || ''
   }
 }
 
-module.exports = {
-  translateMessageText
-}
+module.exports = { translateMessageText }

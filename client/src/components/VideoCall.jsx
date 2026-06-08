@@ -33,7 +33,8 @@ const VideoCall = ({
       remoteStream,
       socket,
       selectedUser,
-      currentLanguage
+      currentLanguage,
+      currentUser
     );
 
   return (

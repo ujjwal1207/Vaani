@@ -1,287 +1,212 @@
-const axios = require('axios')
+const { Translate } = require('@google-cloud/translate').v2
 const dotenv = require('dotenv')
-// Load environment variables once during initialization
 dotenv.config()
 
-// Azure Translator configuration - store in constants to avoid repeatedly accessing process.env
-const AZURE_TRANSLATOR_KEY = process.env.AZURE_TRANSLATOR_KEY
-const AZURE_TRANSLATOR_REGION = process.env.AZURE_TRANSLATOR_REGION
-const TRANSLATOR_ENDPOINT = 'https://api.cognitive.microsofttranslator.com'
+// ---------------------------------------------------------------------------
+// Google Cloud Translation client
+// ---------------------------------------------------------------------------
+// Uses the same credentials as Speech/TTS:
+//   - GOOGLE_APPLICATION_CREDENTIALS (file path), or
+//   - GOOGLE_CLOUD_CREDENTIALS_JSON   (inline JSON)
+// ---------------------------------------------------------------------------
+const buildClientOptions = () => {
+  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
+  if (jsonCreds) {
+    try {
+      const parsed = JSON.parse(jsonCreds)
+      return { credentials: parsed, projectId: parsed.project_id }
+    } catch (err) {
+      console.error('[Translate] Failed to parse GOOGLE_CLOUD_CREDENTIALS_JSON:', err.message)
+    }
+  }
+  return {}
+}
 
-// ===== OPTIMIZATION #3: HTTP/2 Connection Pooling =====
-const https = require('https')
+let translateClient
+try {
+  translateClient = new Translate(buildClientOptions())
+  console.log('[Translate] Google Cloud Translation client initialized')
+} catch (err) {
+  console.error('[Translate] Failed to initialize Google Cloud Translate:', err.message)
+}
 
-// Use HTTP/2 if available, with connection pooling
-const httpsAgent = new https.Agent({
-  keepAlive: true,
-  keepAliveMsecs: 30000,
-  maxSockets: 50, // Allow more concurrent connections
-  maxFreeSockets: 10, // Keep connections alive
-  timeout: 60000,
-  freeSocketTimeout: 30000
-})
-
-// Create a reusable axios instance with common configuration and connection pooling
-const translatorClient = axios.create({
-  baseURL: TRANSLATOR_ENDPOINT,
-  headers: {
-    'Ocp-Apim-Subscription-Key': AZURE_TRANSLATOR_KEY,
-    'Ocp-Apim-Subscription-Region': AZURE_TRANSLATOR_REGION,
-    'Content-type': 'application/json'
-  },
-  // Add reasonable timeouts to prevent hanging requests
-  timeout: 10000,
-  httpsAgent, // Add connection pooling (OPTIMIZATION #3)
-  maxRedirects: 0 // Disable redirects for speed
-})
-
-
-
-// Cache translation results for identical requests
+// ---------------------------------------------------------------------------
+// Translation result cache (1 hour TTL, LRU-ish eviction)
+// ---------------------------------------------------------------------------
 const translationCache = new Map()
-const CACHE_TTL = 3600000 // 1 hour in milliseconds
-const CACHE_MAX_SIZE = 1000 // Maximum cache entries
+const CACHE_TTL = 60 * 60 * 1000 // 1 hour
+const CACHE_MAX_SIZE = 1000
 
-/**
- * Clears expired cache entries
- */
-function cleanCache () {
+// Normalize text before hashing so cosmetic differences ("Hello world",
+// "  hello world ", "HELLO WORLD") all hit the same cache entry. This
+// dramatically boosts hit rate for chat where casing is inconsistent.
+const normalizeForCache = text => {
+  if (typeof text !== 'string') return ''
+  return text.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+const getCacheKey = (text, sourceLanguage, targetLanguage) =>
+  `${sourceLanguage || 'auto'}:${targetLanguage}:${normalizeForCache(text)}`
+
+const cleanCache = () => {
   const now = Date.now()
   for (const [key, { timestamp }] of translationCache.entries()) {
-    if (now - timestamp > CACHE_TTL) {
-      translationCache.delete(key)
-    }
+    if (now - timestamp > CACHE_TTL) translationCache.delete(key)
   }
 }
-
-// Schedule periodic cache cleaning
 setInterval(cleanCache, CACHE_TTL)
 
-/**
- * Generate cache key for translation requests
- */
-function getCacheKey (text, sourceLanguage, targetLanguage) {
-  return `${sourceLanguage}:${targetLanguage}:${text}`
-}
-
-/**
- * Manages the cache size by removing oldest entries when needed
- */
-function ensureCacheSize () {
-  if (translationCache.size > CACHE_MAX_SIZE) {
-    // Convert to array to sort by timestamp
-    const entries = Array.from(translationCache.entries())
-    entries.sort((a, b) => a[1].timestamp - b[1].timestamp)
-
-    // Remove oldest 10% of entries
-    const removeCount = Math.ceil(CACHE_MAX_SIZE * 0.1)
-    for (let i = 0; i < removeCount && i < entries.length; i++) {
-      translationCache.delete(entries[i][0])
-    }
+const ensureCacheSize = () => {
+  if (translationCache.size <= CACHE_MAX_SIZE) return
+  const entries = Array.from(translationCache.entries())
+  entries.sort((a, b) => a[1].timestamp - b[1].timestamp)
+  const removeCount = Math.ceil(CACHE_MAX_SIZE * 0.1)
+  for (let i = 0; i < removeCount && i < entries.length; i++) {
+    translationCache.delete(entries[i][0])
   }
 }
 
-/**
- * Validates if translation is required (returns original if same language)
- */
-function validateTranslationRequest (text, sourceLanguage, targetLanguage) {
-  // Skip translation if source and target languages are the same
-  if (sourceLanguage === targetLanguage) {
-    return text
-  }
-
-  // Skip translation for empty text
-  if (!text || text.trim().length === 0) {
-    return text
-  }
-
-  return null // Indicates translation is needed
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const normalizeLang = lang => {
+  if (!lang || typeof lang !== 'string') return ''
+  // Google Translate accepts both short codes (en, hi) and BCP-47 (en-US, hi-IN).
+  // Short codes are simpler and cover everything we need.
+  return lang.toLowerCase().split('-')[0]
 }
 
+const shouldSkipTranslation = (text, sourceLanguage, targetLanguage) => {
+  if (!text || text.trim().length === 0) return true
+  const src = normalizeLang(sourceLanguage)
+  const tgt = normalizeLang(targetLanguage)
+  if (src && tgt && src === tgt) return true
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
 /**
- * Translates text from source language to target language
- * @param {string} text - Text to translate
- * @param {string} sourceLanguage - Source language code
- * @param {string} targetLanguage - Target language code
- * @returns {Promise<string>} - Translated text
+ * Translates a single text from sourceLanguage → targetLanguage.
+ * Uses an in-memory cache to skip duplicate requests.
+ *
+ * @param {string} text
+ * @param {string} sourceLanguage  short code ('en') or BCP-47 ('en-US'); 'auto' for detection
+ * @param {string} targetLanguage  short code or BCP-47
+ * @returns {Promise<string>}
  */
 const translateText = async (text, sourceLanguage, targetLanguage) => {
-  // Validate required configuration early to fail fast
-  if (!AZURE_TRANSLATOR_KEY || !AZURE_TRANSLATOR_REGION) {
-    throw new Error('Azure Translator credentials not configured')
+  if (!translateClient) {
+    throw new Error(
+      'Google Cloud Translate client not initialized. ' +
+      'Set GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CLOUD_CREDENTIALS_JSON.'
+    )
   }
 
-  // Early return for cases where translation isn't needed
-  const skipResult = validateTranslationRequest(
-    text,
-    sourceLanguage,
-    targetLanguage
-  )
-  if (skipResult !== null) {
-    return skipResult
+  if (shouldSkipTranslation(text, sourceLanguage, targetLanguage)) {
+    return text
   }
 
-  // Check cache first
-  const cacheKey = getCacheKey(text, sourceLanguage, targetLanguage)
+  const tgt = normalizeLang(targetLanguage)
+  const src = sourceLanguage && sourceLanguage !== 'auto'
+    ? normalizeLang(sourceLanguage)
+    : null
+
+  // Cache lookup
+  const cacheKey = getCacheKey(text, src, tgt)
   if (translationCache.has(cacheKey)) {
     const { result, timestamp } = translationCache.get(cacheKey)
-    if (Date.now() - timestamp < CACHE_TTL) {
-
-      return result
-    }
-    // Expired cache entry
+    if (Date.now() - timestamp < CACHE_TTL) return result
     translationCache.delete(cacheKey)
   }
 
   try {
-    // For very short texts, use a simpler request structure
-    const payload = [{ text }]
+    const options = { to: tgt }
+    if (src) options.from = src
 
-    // Build parameters - don't include 'from' if it's 'auto' for auto-detection
-    const params = {
-      'api-version': '3.0',
-      to: targetLanguage
-    }
-    
-    // Only add 'from' parameter if sourceLanguage is specified and not 'auto'
-    if (sourceLanguage && sourceLanguage !== 'auto') {
-      params.from = sourceLanguage
-    }
+    const [translation] = await translateClient.translate(text, options)
+    const result = Array.isArray(translation) ? translation[0] : translation
 
-    const response = await translatorClient.post('/translate', payload, {
-      params: params
-    })
-
-    // Use optional chaining for more concise error handling
-    const result = response.data?.[0]?.translations?.[0]?.text
-    if (!result) {
+    if (!result || typeof result !== 'string') {
       throw new Error('Invalid translation response')
     }
 
-    // Cache the result
-    translationCache.set(cacheKey, {
-      result,
-      timestamp: Date.now()
-    })
+    translationCache.set(cacheKey, { result, timestamp: Date.now() })
     ensureCacheSize()
-
     return result
   } catch (error) {
-    // Handle rate limiting specially with backoff
-    if (error.response?.status === 429) {
-      const retryAfter = error.response.headers['retry-after'] || 1
-      console.log(`Rate limited, retrying after ${retryAfter} seconds`)
-      await new Promise(resolve => setTimeout(resolve, retryAfter * 1000))
-      return translateText(text, sourceLanguage, targetLanguage)
-    }
-
-    // Improved error handling with more useful error information
-    const errorMessage = error.response?.data?.error?.message || error.message
-    console.error('Translation error:', errorMessage)
+    const errorMessage = error.message || 'Unknown error'
+    console.error('[Translate] Translation error:', errorMessage)
     throw new Error(`Translation failed: ${errorMessage}`)
   }
 }
 
 /**
- * Batch translates multiple texts at once
- * @param {string[]} texts - Array of texts to translate
- * @param {string} sourceLanguage - Source language code
- * @param {string} targetLanguage - Target language code
- * @returns {Promise<string[]>} - Array of translated texts
+ * Batch translates an array of texts.  Cached entries are returned without an
+ * API call; the rest go in a single Google Cloud Translate request.
+ *
+ * @param {string[]} texts
+ * @param {string} sourceLanguage
+ * @param {string} targetLanguage
+ * @returns {Promise<string[]>}
  */
 const translateBatch = async (texts, sourceLanguage, targetLanguage) => {
-  if (!AZURE_TRANSLATOR_KEY || !AZURE_TRANSLATOR_REGION) {
-    throw new Error('Azure Translator credentials not configured')
+  if (!translateClient) {
+    throw new Error('Google Cloud Translate client not initialized')
   }
+  if (!Array.isArray(texts) || texts.length === 0) return []
 
-  // Early return for same languages
-  if (sourceLanguage === targetLanguage) {
-    return texts
-  }
+  const tgt = normalizeLang(targetLanguage)
+  const src = sourceLanguage && sourceLanguage !== 'auto'
+    ? normalizeLang(sourceLanguage)
+    : null
 
-  // Filter out empty texts and prepare cache lookups
-  const textsToTranslate = []
-  const cacheResults = []
-  const indices = []
+  // Same-language short-circuit
+  if (src && src === tgt) return texts.slice()
+
+  // Split into "needs API call" vs "already cached / empty"
+  const results = new Array(texts.length)
+  const toFetch = []
+  const toFetchIndices = []
 
   texts.forEach((text, i) => {
     if (!text || text.trim().length === 0) {
-      cacheResults[i] = text
+      results[i] = text
       return
     }
-
-    const cacheKey = getCacheKey(text, sourceLanguage, targetLanguage)
-    if (translationCache.has(cacheKey)) {
-      const { result, timestamp } = translationCache.get(cacheKey)
-      if (Date.now() - timestamp < CACHE_TTL) {
-        cacheResults[i] = result
-        return
-      }
-      translationCache.delete(cacheKey)
+    const cacheKey = getCacheKey(text, src, tgt)
+    const cached = translationCache.get(cacheKey)
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+      results[i] = cached.result
+      return
     }
-
-    textsToTranslate.push(text)
-    indices.push(i)
+    toFetch.push(text)
+    toFetchIndices.push(i)
   })
 
-  // If all texts were cached or empty, return early
-  if (textsToTranslate.length === 0) {
-    return cacheResults
-  }
+  if (toFetch.length === 0) return results
 
   try {
-    // Prepare payload - optimized data structure
-    const data = textsToTranslate.map(text => ({ text }))
+    const options = { to: tgt }
+    if (src) options.from = src
 
-    // Split into chunks if needed (API typically has size limits)
-    const MAX_BATCH_SIZE = 100
-    const results = []
+    // Google Translate v2 client accepts an array and returns parallel array
+    const [translations] = await translateClient.translate(toFetch, options)
+    const normalized = Array.isArray(translations) ? translations : [translations]
 
-    for (let i = 0; i < data.length; i += MAX_BATCH_SIZE) {
-      const chunk = data.slice(i, i + MAX_BATCH_SIZE)
-
-      const response = await translatorClient.post('/translate', chunk, {
-        params: {
-          'api-version': '3.0',
-          from: sourceLanguage,
-          to: targetLanguage
-        }
-      })
-
-      const translations = response.data.map(item => item.translations[0].text)
-      results.push(...translations)
-
-      // Cache each translation
-      chunk.forEach((item, idx) => {
-        const cacheKey = getCacheKey(item.text, sourceLanguage, targetLanguage)
-        translationCache.set(cacheKey, {
-          result: translations[idx],
-          timestamp: Date.now()
-        })
-      })
-    }
-
-    // Ensure cache doesn't grow too large
+    toFetchIndices.forEach((origIdx, fetchIdx) => {
+      const translated = normalized[fetchIdx]
+      results[origIdx] = translated
+      const cacheKey = getCacheKey(toFetch[fetchIdx], src, tgt)
+      translationCache.set(cacheKey, { result: translated, timestamp: Date.now() })
+    })
     ensureCacheSize()
 
-    // Reconstruct the original array with translations
-    const finalResults = [...cacheResults]
-    indices.forEach((originalIndex, resultIndex) => {
-      finalResults[originalIndex] = results[resultIndex]
-    })
-
-    return finalResults
+    return results
   } catch (error) {
-    // Handle rate limiting specially
-    if (error.response?.status === 429) {
-      const retryAfter = error.response.headers['retry-after'] || 1
-      console.log(`Rate limited, retrying after ${retryAfter} seconds`)
-      await new Promise(resolve => setTimeout(resolve, retryAfter * 1000))
-      return translateBatch(texts, sourceLanguage, targetLanguage)
-    }
-
-    const errorMessage = error.response?.data?.error?.message || error.message
-    console.error('Batch translation error:', errorMessage)
+    const errorMessage = error.message || 'Unknown error'
+    console.error('[Translate] Batch translation error:', errorMessage)
     throw new Error(`Batch translation failed: ${errorMessage}`)
   }
 }

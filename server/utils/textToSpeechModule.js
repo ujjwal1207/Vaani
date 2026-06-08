@@ -1,407 +1,275 @@
-const sdk = require('microsoft-cognitiveservices-speech-sdk')
-const path = require('path')
-const fs = require('fs')
-const os = require('os')
+const textToSpeechLib = require('@google-cloud/text-to-speech')
 
-// Azure Speech Service configuration
-const SPEECH_KEY = process.env.AZURE_SPEECH_KEY
-const SPEECH_REGION = process.env.AZURE_SPEECH_REGION
-const SPEECH_ENDPOINT =
-  process.env.AZURE_SPEECH_ENDPOINT ||
-  `https://${SPEECH_REGION}.api.cognitive.microsoft.com/sts/v1.0/issuetoken`
-
-// Log configuration on startup (with masked key for security)
-console.log('Azure Speech Service Configuration (Text-to-Speech):')
-console.log('Region:', SPEECH_REGION)
-console.log('Endpoint:', SPEECH_ENDPOINT)
-console.log(
-  'Key:',
-  SPEECH_KEY ? '****' + SPEECH_KEY.slice(-4) : 'Not configured'
-)
-
-// Validate credentials
-if (!SPEECH_KEY || !SPEECH_REGION) {
-  console.error('Azure Speech Service credentials not configured!')
+// ---------------------------------------------------------------------------
+// Google Cloud Text-to-Speech client
+// ---------------------------------------------------------------------------
+// Credential strategies (same as speechToTextModule):
+//  1. GOOGLE_APPLICATION_CREDENTIALS  – path to a JSON service-account key file
+//  2. GOOGLE_CLOUD_CREDENTIALS_JSON   – raw JSON content of the key file
+// ---------------------------------------------------------------------------
+const buildClientOptions = () => {
+  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
+  if (jsonCreds) {
+    try {
+      return { credentials: JSON.parse(jsonCreds) }
+    } catch (err) {
+      console.error('[TTS] Failed to parse GOOGLE_CLOUD_CREDENTIALS_JSON:', err.message)
+    }
+  }
+  return {}
 }
 
-// Updated language to voice mapping with more Indian languages
-const voiceMap = {
-  en: 'en-US-JennyNeural',
-  hi: 'hi-IN-SwaraNeural',
-  es: 'es-ES-ElviraNeural',
-  fr: 'fr-FR-DeniseNeural',
-  de: 'de-DE-KatjaNeural',
-  it: 'it-IT-ElsaNeural',
-  ja: 'ja-JP-NanamiNeural',
-  ko: 'ko-KR-SunHiNeural',
-  pt: 'pt-BR-FranciscaNeural',
-  ru: 'ru-RU-SvetlanaNeural',
-  zh: 'zh-CN-XiaoxiaoNeural',
-  ar: 'ar-SA-ZariyahNeural',
-  cs: 'cs-CZ-VlastaNeural',
-  da: 'da-DK-ChristelNeural',
-  nl: 'nl-NL-ColetteNeural',
-  fi: 'fi-FI-NooraNeural',
-  el: 'el-GR-AthinaNeural',
-  he: 'he-IL-HilaNeural',
-  hu: 'hu-HU-NoemiNeural',
-  id: 'id-ID-GadisNeural',
-  ms: 'ms-MY-YasminNeural',
-  nb: 'nb-NO-IselinNeural',
-  pl: 'pl-PL-ZofiaNeural',
-  ro: 'ro-RO-AlinaNeural',
-  sk: 'sk-SK-ViktoriaNeural',
-  sl: 'sl-SI-PetraNeural',
-  sv: 'sv-SE-SofieNeural',
-  ta: 'ta-IN-PallaviNeural',
-  te: 'te-IN-ShrutiNeural',
-  th: 'th-TH-AcharaNeural',
-  tr: 'tr-TR-EmelNeural',
-  uk: 'uk-UA-PolinaNeural',
-  vi: 'vi-VN-HoaiMyNeural',
-  af: 'af-ZA-AdriNeural',
-  bg: 'bg-BG-KalinaNeural',
-  fil: 'fil-PH-BlessicaNeural',
-  ca: 'ca-ES-AlbaNeural',
-  cy: 'cy-GB-NiaNeural',
-  // Adding more Indian languages
-  bn: 'bn-IN-TanishaaNeural', // Bengali
-  gu: 'gu-IN-DhwaniNeural', // Gujarati
-  kn: 'kn-IN-SapnaNeural', // Kannada
-  ml: 'ml-IN-SobhanaNeural', // Malayalam
-  mr: 'mr-IN-AarohiNeural', // Marathi
-  or: 'or-IN-SwaraNeural', // Odia
-  pa: 'pa-IN-VaaniNeural', // Punjabi
-  sa: 'sa-IN-ShrutiNeural', // Sanskrit
-  ur: 'ur-IN-GulNeural', // Urdu
-  ta: 'ta-IN-PallaviNeural', // Tamil
-  te: 'te-IN-ShrutiNeural', // Telugu
-  // Additional Indian languages for the voiceMap
-  as: 'as-IN-DiptiNeural', // Assamese
-  brx: 'brx-IN-KamalNeural', // Bodo
-  doi: 'doi-IN-PreetamNeural', // Dogri
-  gom: 'gom-IN-AnamikaNeural', // Konkani (Goan)
-  kok: 'kok-IN-JasmineNeural', // Konkani
-  kas: 'kas-IN-RafikaNeural', // Kashmiri
-  sd: 'sd-IN-KalpenNeural', // Sindhi
-  si: 'si-LK-ThiliniNeural', // Sinhala
-  ne: 'ne-NP-HemkalaNeural', // Nepali
-  mai: 'mai-IN-ShiwaniNeural', // Maithili
-  mni: 'mni-IN-OinaNeural' // Manipuri
+let ttsClient
+try {
+  ttsClient = new textToSpeechLib.TextToSpeechClient(buildClientOptions())
+  console.log('[TTS] Google Cloud Text-to-Speech client initialized')
+} catch (err) {
+  console.error('[TTS] Failed to initialize Google Cloud TTS client:', err.message)
 }
 
-// ===== SDK INSTANCE POOLING FOR TTS =====
-// Speech Config Pool for TTS - Reuse configs to avoid recreation overhead
-const ttsConfigPool = {
-  configs: new Map(), // voice -> config
-  maxAge: 600000, // 10 minutes
+// ---------------------------------------------------------------------------
+// Language code mapping  (short code → BCP-47 locale)
+// ---------------------------------------------------------------------------
+const languageCodeMap = {
+  en: 'en-IN',
+  hi: 'hi-IN',
+  es: 'es-ES',
+  fr: 'fr-FR',
+  de: 'de-DE',
+  it: 'it-IT',
+  ja: 'ja-JP',
+  ko: 'ko-KR',
+  pt: 'pt-BR',
+  ru: 'ru-RU',
+  zh: 'zh-CN',
+  ar: 'ar-XA', // Google TTS uses ar-XA for Arabic
+  pa: 'pa-IN',
+  // Indian languages
+  mr: 'mr-IN',
+  bn: 'bn-IN',
+  gu: 'gu-IN',
+  kn: 'kn-IN',
+  ml: 'ml-IN',
+  ta: 'ta-IN',
+  te: 'te-IN',
+  ur: 'ur-IN',
+  // Additional European languages
+  cs: 'cs-CZ',
+  da: 'da-DK',
+  nl: 'nl-NL',
+  fi: 'fi-FI',
+  el: 'el-GR',
+  he: 'he-IL',
+  hu: 'hu-HU',
+  id: 'id-ID',
+  ms: 'ms-MY',
+  nb: 'nb-NO',
+  pl: 'pl-PL',
+  ro: 'ro-RO',
+  sk: 'sk-SK',
+  sv: 'sv-SE',
+  th: 'th-TH',
+  tr: 'tr-TR',
+  uk: 'uk-UA',
+  vi: 'vi-VN'
+}
 
-  get (voiceName) {
-    if (this.configs.has(voiceName)) {
-      const { config, created } = this.configs.get(voiceName)
-      if (Date.now() - created < this.maxAge) {
-        console.log(`[TTS Pool] Reusing speech config for ${voiceName}`)
-        return config
-      }
-      this.configs.delete(voiceName)
-    }
-    return null
-  },
+const getLocaleCode = languageCode => {
+  if (!languageCode) return 'en-IN'
+  const lower = languageCode.toLowerCase()
+  if (lower.includes('-')) {
+    const prefix = lower.split('-')[0]
+    return languageCodeMap[prefix] || lower
+  }
+  return languageCodeMap[lower] || 'en-IN'
+}
 
-  set (voiceName, config) {
-    this.configs.set(voiceName, {
-      config,
-      created: Date.now()
-    })
-    console.log(`[TTS Pool] Cached speech config for ${voiceName}`)
-  },
+// ---------------------------------------------------------------------------
+// WAV header builder
+// ---------------------------------------------------------------------------
+// Google TTS with LINEAR16 encoding returns raw PCM (no header).
+// We wrap it in a standard RIFF/WAVE container so the rest of the pipeline
+// (speechTranslator.js → AudioMixer.decodeAudioData) gets a valid WAV file.
+// ---------------------------------------------------------------------------
+const WAV_SAMPLE_RATE = 16000
+const WAV_CHANNELS = 1
+const WAV_BITS_PER_SAMPLE = 16
+const WAV_BYTE_RATE = (WAV_SAMPLE_RATE * WAV_CHANNELS * WAV_BITS_PER_SAMPLE) / 8
+const WAV_BLOCK_ALIGN = (WAV_CHANNELS * WAV_BITS_PER_SAMPLE) / 8
 
-  cleanup () {
-    const now = Date.now()
-    let cleaned = 0
-    for (const [key, { created }] of this.configs.entries()) {
-      if (now - created > this.maxAge) {
-        this.configs.delete(key)
-        cleaned++
-      }
-    }
-    if (cleaned > 0) {
-      console.log(`[TTS Pool] Cleaned ${cleaned} expired speech configs`)
-    }
+// ---------------------------------------------------------------------------
+// Synthesised-audio cache. Conversations repeat phrases constantly ("hello",
+// "how are you", names). Caching the WAV by (locale, text) skips a Google TTS
+// round-trip — cutting both latency and cost for repeats. Buffers are small
+// (tens of KB) so a few hundred entries is cheap.
+// ---------------------------------------------------------------------------
+const ttsCache = new Map()
+const TTS_CACHE_MAX = 300
+
+const ttsCacheKey = (localeCode, text) => `${localeCode}:${text}`
+
+const ttsCacheGet = key => {
+  const hit = ttsCache.get(key)
+  if (!hit) return null
+  // Refresh LRU order
+  ttsCache.delete(key)
+  ttsCache.set(key, hit)
+  return hit
+}
+
+const ttsCacheSet = (key, buffer) => {
+  ttsCache.set(key, buffer)
+  if (ttsCache.size > TTS_CACHE_MAX) {
+    // Evict oldest (first inserted)
+    ttsCache.delete(ttsCache.keys().next().value)
   }
 }
 
-// Cleanup old configs every 5 minutes
-setInterval(() => ttsConfigPool.cleanup(), 300000)
-
-// Preload common language configs at startup for faster first requests
-const preloadCommonConfigs = () => {
-  const commonLanguages = ['en', 'es', 'hi', 'fr', 'de', 'zh', 'ja']
-  console.log('[TTS Pool] Preloading common language configs...')
-
-  commonLanguages.forEach(lang => {
-    const voiceName = getVoiceFromLanguage(lang)
-    if (voiceName && !ttsConfigPool.get(voiceName)) {
-      try {
-        const config = sdk.SpeechConfig.fromSubscription(
-          SPEECH_KEY,
-          SPEECH_REGION
-        )
-        config.speechSynthesisVoiceName = voiceName
-        config.speechSynthesisOutputFormat =
-          sdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm
-        ttsConfigPool.set(voiceName, config)
-      } catch (err) {
-        console.warn(
-          `[TTS Pool] Failed to preload config for ${lang}:`,
-          err.message
-        )
-      }
-    }
-  })
-
-  console.log(
-    `[TTS Pool] Preloaded ${ttsConfigPool.configs.size} language configs`
-  )
+const buildWavBuffer = pcmBuffer => {
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + pcmBuffer.length, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(16, 16)            // fmt chunk size
+  header.writeUInt16LE(1, 20)             // PCM format
+  header.writeUInt16LE(WAV_CHANNELS, 22)
+  header.writeUInt32LE(WAV_SAMPLE_RATE, 24)
+  header.writeUInt32LE(WAV_BYTE_RATE, 28)
+  header.writeUInt16LE(WAV_BLOCK_ALIGN, 32)
+  header.writeUInt16LE(WAV_BITS_PER_SAMPLE, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(pcmBuffer.length, 40)
+  return Buffer.concat([header, pcmBuffer])
 }
 
-// Preload after a short delay to not block startup
-setTimeout(preloadCommonConfigs, 2000)
-
+// ---------------------------------------------------------------------------
+// Connection / smoke test
+// ---------------------------------------------------------------------------
 /**
- * Get voice name based on language code
- * @param {string} languageCode - Language code
- * @returns {string|null} - Corresponding voice name or null if not found
+ * Verifies that the Google Cloud TTS credentials are working by synthesising
+ * a very short test phrase.  Returns true on success, false on failure.
  */
-const getVoiceFromLanguage = languageCode => {
-  if (!languageCode) return null
-
-  // Extract the first part of the language code (e.g., 'en' from 'en-US')
-  const code = languageCode.toLowerCase().split('-')[0]
-  return voiceMap[code] || null
-}
-
-/**
- * Testing the Azure Speech Service connection
- * Returns true if connection is successful, false otherwise
- */
-const testAzureSpeechConnection = async () => {
+const testSpeechConnection = async () => {
+  if (!ttsClient) return false
   try {
-    if (!SPEECH_KEY || !SPEECH_REGION) {
-      console.error(
-        'Azure Speech Service credentials not configured for connection test'
-      )
-      return false
-    }
-
-    const speechConfig = sdk.SpeechConfig.fromSubscription(
-      SPEECH_KEY,
-      SPEECH_REGION
-    )
-    speechConfig.speechSynthesisVoiceName = 'en-US-JennyNeural'
-
-    // Create a simple test synthesizer
-    const synthesizer = new sdk.SpeechSynthesizer(speechConfig)
-
-    // Test with a very short text
-    const result = await new Promise((resolve, reject) => {
-      synthesizer.speakTextAsync(
-        'Test',
-        result => {
-          synthesizer.close()
-          resolve(result)
-        },
-        error => {
-          synthesizer.close()
-          reject(error)
-        }
-      )
+    const [response] = await ttsClient.synthesizeSpeech({
+      input: { text: 'test' },
+      voice: { languageCode: 'en-IN', ssmlGender: 'FEMALE' },
+      audioConfig: {
+        audioEncoding: 'LINEAR16',
+        sampleRateHertz: WAV_SAMPLE_RATE
+      }
     })
-
-    return (
-      result && result.reason === sdk.ResultReason.SynthesizingAudioCompleted
-    )
+    return !!(response && response.audioContent && response.audioContent.length > 0)
   } catch (error) {
-    console.error('Azure Speech Service connection test failed:', error)
+    console.error('[TTS] Connection test failed:', error.message)
     return false
   }
 }
 
+// Alias kept for backward compatibility (previously testAzureSpeechConnection)
+const testAzureSpeechConnection = testSpeechConnection
+
+// ---------------------------------------------------------------------------
+// Core textToSpeech function
+// ---------------------------------------------------------------------------
 /**
- * Converts text to speech using Azure Speech Services
- * @param {string} text - Text to convert to speech
- * @param {string} targetLanguage - Target language code
- * @returns {Promise<ArrayBuffer>} - Synthesized audio data
+ * Converts text to speech using Google Cloud Text-to-Speech.
+ *
+ * Returns a WAV buffer (RIFF/WAVE, 16 kHz, 16-bit, mono PCM) identical in
+ * format to what the old Azure TTS module was producing, so no changes are
+ * needed in speechTranslator.js or the client.
+ *
+ * @param {string} text            - Text to synthesise
+ * @param {string} targetLanguage  - Target language code ('en', 'hi-IN', …)
+ * @param {number} maxRetries      - Max attempts (default 3)
+ * @returns {Promise<Buffer>}      - WAV audio buffer
  */
-const textToSpeech = async (text, targetLanguage, maxRetries = 3) => {
-  // Input validation and normalization
+const textToSpeech = async (text, targetLanguage, maxRetries = 2) => {
   if (!text || typeof text !== 'string') {
     throw new Error('Invalid or empty text input')
   }
 
-  // Ensure text has meaningful content
   text = text.trim()
-  if (text.length === 0) {
-    throw new Error('Empty text input')
+  if (text.length === 0) throw new Error('Empty text input')
+
+  // Very short inputs sometimes fail synthesis — pad with a period
+  if (text.length < 3 && !text.endsWith('.')) text += '.'
+
+  if (!ttsClient) {
+    throw new Error(
+      'Google Cloud TTS client not initialized. ' +
+      'Set GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CLOUD_CREDENTIALS_JSON.'
+    )
   }
 
-  // For very short inputs, add a period to ensure proper synthesis
-  if (text.length < 3 && !text.endsWith('.')) {
-    text = text + '.'
+  const localeCode = getLocaleCode(targetLanguage)
+
+  // Return cached audio for an identical (locale, text) request.
+  const cacheKey = ttsCacheKey(localeCode, text)
+  const cached = ttsCacheGet(cacheKey)
+  if (cached) {
+    console.log(`[TTS] Cache hit for ${localeCode}: "${text.substring(0, 40)}"`)
+    return cached
   }
 
   let attempts = 0
   let lastError = null
 
-  // Pre-test Azure connection if this is the first attempt
-  if (attempts === 0) {
-    try {
-      const connectionOk = await testAzureSpeechConnection()
-      if (!connectionOk) {
-        console.warn(
-          'Azure Speech Service connection test failed before synthesis'
-        )
-      } else {
-        console.log('Azure Speech Service connection test successful')
-      }
-    } catch (error) {
-      console.error('Error testing Azure connection:', error)
-    }
-  }
-
   while (attempts < maxRetries) {
     try {
-      console.log(`Text-to-speech attempt ${attempts + 1}/${maxRetries}:`, {
-        targetLanguage,
-        textLength: text.length,
-        text: text.substring(0, 50) + (text.length > 50 ? '...' : '') // Log first 50 chars
+      console.log(
+        `[TTS] Google TTS attempt ${attempts + 1}/${maxRetries} – ` +
+        `language: ${localeCode}, text: "${text.substring(0, 50)}${text.length > 50 ? '…' : ''}"`
+      )
+
+      const [response] = await ttsClient.synthesizeSpeech({
+        input: { text },
+        voice: {
+          languageCode: localeCode,
+          ssmlGender: 'FEMALE'
+          // Google automatically picks the best available (Neural2 → WaveNet → Standard)
+          // voice for the language. No need to hard-code voice names.
+        },
+        audioConfig: {
+          audioEncoding: 'LINEAR16', // Raw PCM — we wrap in WAV below
+          sampleRateHertz: WAV_SAMPLE_RATE
+        }
       })
 
-      if (!SPEECH_KEY || !SPEECH_REGION) {
-        throw new Error('Azure Speech Service credentials not configured')
+      if (!response || !response.audioContent || response.audioContent.length === 0) {
+        throw new Error('Empty audioContent in TTS response')
       }
 
-      // Standardize the target language code (to support both 'en' and 'en-US' formats)
-      const standardizedLanguage = targetLanguage || 'en-US'
-      const voiceName = getVoiceFromLanguage(standardizedLanguage)
+      const pcmBuffer = Buffer.from(response.audioContent)
+      const wavBuffer = buildWavBuffer(pcmBuffer)
 
-      if (!voiceName) {
-        console.warn(
-          `No voice found for language: ${standardizedLanguage}, falling back to English`
-        )
-      }
-
-      const finalVoiceName = voiceName || 'en-US-JennyNeural'
-
-      // Try to get cached speech config first
-      let speechConfig = ttsConfigPool.get(finalVoiceName)
-
-      if (!speechConfig) {
-        console.log(`[TTS] Creating new speech config for ${finalVoiceName}`)
-        speechConfig = sdk.SpeechConfig.fromSubscription(
-          SPEECH_KEY,
-          SPEECH_REGION
-        )
-
-        // Explicitly use the global endpoint to avoid region-specific issues
-        speechConfig.setServiceProperty(
-          'endpoint',
-          SPEECH_ENDPOINT,
-          sdk.ServicePropertyChannel.UriQueryParameter
-        )
-
-        speechConfig.speechSynthesisVoiceName = finalVoiceName
-
-        // Set audio format to WAV (more reliable)
-        speechConfig.speechSynthesisOutputFormat =
-          sdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm
-
-        // Cache the config for reuse
-        ttsConfigPool.set(finalVoiceName, speechConfig)
-      }
-
-      // Use in-memory synthesizer instead of file output (OPTIMIZATION #5)
-      const synthesizer = new sdk.SpeechSynthesizer(speechConfig, null) // null = no file output
-
-      return await new Promise((resolve, reject) => {
-        const timeoutId = setTimeout(() => {
-          synthesizer.close()
-          reject(new Error('Text-to-speech operation timed out'))
-        }, 20000) // Reduced from 30s for faster failure detection
-
-        // Determine the SSML language code
-        const ssmlLangCode = standardizedLanguage.includes('-')
-          ? standardizedLanguage
-          : finalVoiceName
-          ? finalVoiceName.split('-').slice(0, 2).join('-')
-          : standardizedLanguage + '-' + standardizedLanguage.toUpperCase()
-
-        // Use simpler SSML for better compatibility
-        const ssml = `
-          <speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${ssmlLangCode}">
-            <voice name="${finalVoiceName}">
-              ${text
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')}
-            </voice>
-          </speak>
-        `
-
-        synthesizer.speakSsmlAsync(
-          ssml,
-          result => {
-            clearTimeout(timeoutId)
-            synthesizer.close()
-
-            if (result && result.audioData) {
-              // Direct buffer access - no file I/O (OPTIMIZATION #5)
-              const audioBuffer = Buffer.from(result.audioData)
-              console.log(
-                `[TTS] Audio synthesized successfully: ${audioBuffer.length} bytes`
-              )
-              resolve(audioBuffer)
-            } else {
-              reject(new Error('No audio data in result'))
-            }
-          },
-          error => {
-            clearTimeout(timeoutId)
-            synthesizer.close()
-            console.error('[TTS] Synthesis error:', {
-              name: error.name,
-              message: error.message,
-              code: error.code
-            })
-            reject(error)
-          }
-        )
-      })
+      console.log(
+        `[TTS] Synthesised successfully: ${pcmBuffer.length} PCM bytes → ${wavBuffer.length} WAV bytes`
+      )
+      ttsCacheSet(cacheKey, wavBuffer)
+      return wavBuffer
     } catch (error) {
-      console.error(`Attempt ${attempts + 1} failed:`, {
-        error: error.message,
-        name: error.name,
-        code: error.code,
-        details: error.details
-      })
       lastError = error
       attempts++
+      console.error(`[TTS] Attempt ${attempts}/${maxRetries} failed:`, error.message)
 
       if (attempts < maxRetries) {
-        const backoffDelay = Math.min(1000 * Math.pow(2, attempts), 8000)
-        console.log(`Retrying in ${backoffDelay}ms...`)
-        await new Promise(resolve => setTimeout(resolve, backoffDelay))
-      } else {
-        throw (
-          lastError ||
-          new Error('Text-to-speech failed after multiple attempts')
-        )
+        // Fast retry — for real-time call use, waiting more than ~1 s is
+        // worse than dropping the sentence. 400 ms × 2 ≈ 1.2 s worst case.
+        const delay = Math.min(400 * attempts, 1000)
+        console.log(`[TTS] Retrying in ${delay} ms…`)
+        await new Promise(resolve => setTimeout(resolve, delay))
       }
     }
   }
+
+  throw lastError || new Error('Text-to-speech failed after all attempts')
 }
 
 module.exports = {
   textToSpeech,
-  testAzureSpeechConnection
+  testSpeechConnection,
+  testAzureSpeechConnection // backward-compat alias
 }

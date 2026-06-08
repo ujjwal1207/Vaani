@@ -1,13 +1,40 @@
-const sdk = require('microsoft-cognitiveservices-speech-sdk')
-const { Readable } = require('stream')
+const speech = require('@google-cloud/speech')
 
-// Azure Speech Service configuration
-const SPEECH_KEY = process.env.AZURE_SPEECH_KEY
-const SPEECH_REGION = process.env.AZURE_SPEECH_REGION
+// ---------------------------------------------------------------------------
+// Google Cloud Speech-to-Text client
+// ---------------------------------------------------------------------------
+// Two credential strategies are supported:
+//  1. Set GOOGLE_APPLICATION_CREDENTIALS to an absolute path to a JSON key file
+//  2. Set GOOGLE_CLOUD_CREDENTIALS_JSON to the raw JSON content of the key file
+//     (useful on cloud hosts where writing files is inconvenient)
+// ---------------------------------------------------------------------------
+const buildClientOptions = () => {
+  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
+  if (jsonCreds) {
+    try {
+      return { credentials: JSON.parse(jsonCreds) }
+    } catch (err) {
+      console.error('[STT] Failed to parse GOOGLE_CLOUD_CREDENTIALS_JSON:', err.message)
+    }
+  }
+  // Falls back to GOOGLE_APPLICATION_CREDENTIALS file path automatically
+  return {}
+}
 
-// Language code mapping for Azure Speech Service
+let sttClient
+try {
+  sttClient = new speech.SpeechClient(buildClientOptions())
+  console.log('[STT] Google Cloud Speech client initialized')
+} catch (err) {
+  console.error('[STT] Failed to initialize Google Cloud Speech client:', err.message)
+  console.error('[STT] Set GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CLOUD_CREDENTIALS_JSON to enable speech recognition')
+}
+
+// ---------------------------------------------------------------------------
+// Language code mapping  (short code → BCP-47 locale required by Google STT)
+// ---------------------------------------------------------------------------
 const languageCodeMap = {
-  en: 'en-US',
+  en: 'en-IN',
   hi: 'hi-IN',
   es: 'es-ES',
   fr: 'fr-FR',
@@ -18,374 +45,263 @@ const languageCodeMap = {
   pt: 'pt-BR',
   ru: 'ru-RU',
   zh: 'zh-CN',
+  ar: 'ar-SA',
   pa: 'pa-IN',
   // Indian languages
-  mr: 'mr-IN', // Marathi
-  bn: 'bn-IN', // Bengali
-  gu: 'gu-IN', // Gujarati
-  kn: 'kn-IN', // Kannada
-  ml: 'ml-IN', // Malayalam
-  or: 'or-IN', // Odia/Oriya
-  ta: 'ta-IN', // Tamil
-  te: 'te-IN', // Telugu
-  ur: 'ur-IN', // Urdu
-  as: 'as-IN', // Assamese
-  sa: 'sa-IN', // Sanskrit
-  sd: 'sd-IN', // Sindhi
-  ne: 'ne-NP', // Nepali
-  si: 'si-LK', // Sinhala
-  kok: 'kok-IN', // Konkani
-  doi: 'doi-IN', // Dogri
-  mai: 'mai-IN', // Maithili
-  bho: 'bho-IN' // Bhojpuri
+  mr: 'mr-IN',
+  bn: 'bn-IN',
+  gu: 'gu-IN',
+  kn: 'kn-IN',
+  ml: 'ml-IN',
+  or: 'or-IN',
+  ta: 'ta-IN',
+  te: 'te-IN',
+  ur: 'ur-IN',
+  // Additional European languages
+  cs: 'cs-CZ',
+  da: 'da-DK',
+  nl: 'nl-NL',
+  fi: 'fi-FI',
+  el: 'el-GR',
+  he: 'he-IL',
+  hu: 'hu-HU',
+  id: 'id-ID',
+  ms: 'ms-MY',
+  nb: 'nb-NO',
+  pl: 'pl-PL',
+  ro: 'ro-RO',
+  sk: 'sk-SK',
+  sv: 'sv-SE',
+  th: 'th-TH',
+  tr: 'tr-TR',
+  uk: 'uk-UA',
+  vi: 'vi-VN'
 }
 
-// Cache for validated language codes
-const validatedLanguageCache = new Map()
+const AUTO_DETECT_LANGUAGES = Array.from(new Set(Object.values(languageCodeMap)))
 
-// ===== SDK INSTANCE POOLING =====
-// Speech Config Pool - Reuse configs to avoid recreation overhead
-const speechConfigPool = {
-  configs: new Map(), // language -> config
-  maxAge: 600000, // 10 minutes
-
-  get (language) {
-    const key = language
-    if (this.configs.has(key)) {
-      const { config, created } = this.configs.get(key)
-      if (Date.now() - created < this.maxAge) {
-
-        return config
-      }
-      this.configs.delete(key)
-    }
-    return null
-  },
-
-  set (language, config) {
-    this.configs.set(language, {
-      config,
-      created: Date.now()
-    })
-
-  },
-
-  cleanup () {
-    const now = Date.now()
-    let cleaned = 0
-    for (const [key, { created }] of this.configs.entries()) {
-      if (now - created > this.maxAge) {
-        this.configs.delete(key)
-        cleaned++
-      }
-    }
-    if (cleaned > 0) {
-
-    }
+/**
+ * Converts a short language code or BCP-47 locale to the full BCP-47 locale
+ * expected by Google Cloud Speech.
+ */
+const getLocaleCode = languageCode => {
+  if (!languageCode) return 'en-IN'
+  const lower = languageCode.toLowerCase()
+  // Already a BCP-47 code (contains a hyphen: 'en-US', 'hi-IN', …)
+  if (lower.includes('-')) {
+    // Normalise to the mapped code if we know it, else keep as-is
+    const prefix = lower.split('-')[0]
+    return languageCodeMap[prefix] || lower
   }
+  return languageCodeMap[lower] || 'en-IN'
 }
 
-// Cleanup old configs every 5 minutes
-setInterval(() => speechConfigPool.cleanup(), 300000)
+// Exported for callers that need to validate/map a language code
+const getValidLanguageCode = languageCode => getLocaleCode(languageCode)
 
-// Optimize WAV format validation with minimal checks
+// ---------------------------------------------------------------------------
+// WAV helpers
+// ---------------------------------------------------------------------------
+const MIN_WAV_SIZE = 44 // Minimum bytes for a valid WAV file
+
+/**
+ * Extracts the raw PCM payload from a WAV buffer by locating the 'data' chunk.
+ * Falls back to slicing at byte 44 (standard header size) if the chunk is not found.
+ */
+const extractPcmFromWav = wavBuffer => {
+  if (!wavBuffer || wavBuffer.length < MIN_WAV_SIZE) return null
+
+  // Walk through RIFF chunks starting after 'RIFF', file-size, and 'WAVE'
+  let offset = 12
+  while (offset + 8 <= wavBuffer.length) {
+    const chunkId = wavBuffer.slice(offset, offset + 4).toString('ascii')
+    const chunkSize = wavBuffer.readUInt32LE(offset + 4)
+    if (chunkId === 'data') {
+      return wavBuffer.slice(offset + 8, offset + 8 + chunkSize)
+    }
+    offset += 8 + chunkSize
+    // RIFF chunks are word-aligned
+    if (chunkSize % 2 !== 0) offset++
+    // Guard against malformed files
+    if (offset > wavBuffer.length) break
+  }
+
+  // Fallback: assume a standard 44-byte header
+  console.warn('[STT] Could not locate data chunk; falling back to 44-byte header skip')
+  return wavBuffer.slice(44)
+}
+
+/**
+ * Returns true if the buffer starts with the RIFF/WAVE magic bytes.
+ */
 const isValidWavFormat = buffer => {
-  if (buffer.length < 44) {
+  if (!buffer || buffer.length < MIN_WAV_SIZE) return false
+  const riff = buffer.slice(0, 4).toString('ascii')
+  const wave = buffer.slice(8, 12).toString('ascii')
+  if (riff !== 'RIFF' || wave !== 'WAVE') return false
 
-    return false
-  }
-
-  const riffHeader = buffer.slice(0, 4).toString('ascii')
-  const waveHeader = buffer.slice(8, 12).toString('ascii')
-
-  if (riffHeader !== 'RIFF') {
-
-    return false
-  }
-
-  if (waveHeader !== 'WAVE') {
-
-    return false
-  }
-
-  // Log WAV format details
-  const audioFormat = buffer.readUInt16LE(20)
   const numChannels = buffer.readUInt16LE(22)
   const sampleRate = buffer.readUInt32LE(24)
   const bitsPerSample = buffer.readUInt16LE(34)
+  console.log(`[STT] WAV – channels: ${numChannels}, rate: ${sampleRate} Hz, bits: ${bitsPerSample}`)
 
-  console.log(
-    `[STT] WAV format - Channels: ${numChannels}, Sample Rate: ${sampleRate}, Bits: ${bitsPerSample}, Format: ${audioFormat}`
-  )
-
-  // Azure Speech Service expects 16kHz, 16-bit, mono PCM
-  if (sampleRate !== 16000) {
-    console.warn(
-      `[STT] Sample rate ${sampleRate}Hz is not optimal (expected 16000Hz)`
-    )
-  }
-
-  if (bitsPerSample !== 16) {
-    console.warn(
-      `[STT] Bit depth ${bitsPerSample} is not optimal (expected 16-bit)`
-    )
-  }
-
-  if (numChannels !== 1) {
-    console.warn(
-      `[STT] Audio has ${numChannels} channels (mono expected for best results)`
-    )
-  }
+  if (sampleRate !== 16000) console.warn(`[STT] Sample rate ${sampleRate} Hz (expected 16000)`)
+  if (bitsPerSample !== 16) console.warn(`[STT] Bit depth ${bitsPerSample} (expected 16)`)
+  if (numChannels !== 1) console.warn(`[STT] ${numChannels} channels (mono expected)`)
 
   return true
 }
 
-// Validate and map language code
-const getValidLanguageCode = languageCode => {
-  // Check cache first
-  if (validatedLanguageCache.has(languageCode)) {
-    return validatedLanguageCache.get(languageCode)
-  }
-
-  const mappedCode = languageCodeMap[languageCode] || languageCode
-
-  try {
-    // Only create config object if we need to validate - lightweight validation
-    const tempConfig = sdk.SpeechConfig.fromSubscription(
-      SPEECH_KEY,
-      SPEECH_REGION
-    )
-    tempConfig.speechRecognitionLanguage = mappedCode
-
-    // Cache the result
-    validatedLanguageCache.set(languageCode, mappedCode)
-    return mappedCode
-  } catch (error) {
-    throw new Error(`Unsupported language code: ${languageCode}`)
-  }
-}
-
-const speechToText = async (audioData, sourceLanguage, maxRetries = 2) => {
-  // Quick validation before any processing
-  if (!audioData || audioData.length < 44) {
-    throw new Error('Invalid audio data')
+// ---------------------------------------------------------------------------
+// Core speechToText function
+// ---------------------------------------------------------------------------
+/**
+ * Transcribes a WAV audio buffer using Google Cloud Speech-to-Text.
+ *
+ * @param {Buffer} audioData          - WAV buffer (16 kHz, 16-bit, mono PCM)
+ * @param {string} sourceLanguage     - BCP-47 locale or short code ('en', 'hi-IN', 'auto')
+ * @param {number} maxRetries         - Max attempts (default 2)
+ * @param {string[]} candidateLanguages - Additional languages to consider for auto-detection
+ * @returns {Promise<string>}         - Transcribed text (empty string = no speech)
+ */
+const speechToText = async (
+  audioData,
+  sourceLanguage,
+  maxRetries = 2,
+  candidateLanguages = []
+) => {
+  if (!audioData || audioData.length < MIN_WAV_SIZE) {
+    throw new Error('Invalid audio data: too small')
   }
 
   if (!isValidWavFormat(audioData)) {
     throw new Error('Invalid WAV format')
   }
 
-  // Validate language code once
-  try {
-    sourceLanguage = getValidLanguageCode(sourceLanguage)
-  } catch (error) {
-    console.error('Language validation error:', error)
-    throw error
+  if (!sttClient) {
+    throw new Error(
+      'Google Cloud Speech client not initialized. ' +
+      'Set GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CLOUD_CREDENTIALS_JSON.'
+    )
   }
 
+  // ---------------------------------------------------------------------------
+  // Determine primary language and optional alternative languages
+  // ---------------------------------------------------------------------------
+  const isAutoDetect =
+    typeof sourceLanguage === 'string' &&
+    sourceLanguage.toLowerCase() === 'auto'
+
+  // Google requires a primary languageCode even when alternatives are set
+  const primaryLanguage = isAutoDetect
+    ? 'en-IN'
+    : getLocaleCode(sourceLanguage)
+
+  // Build up to 3 alternative language codes (Google Cloud Speech limit)
+  const alternativeLanguageCodes = []
+  if (candidateLanguages.length > 0) {
+    for (const lang of candidateLanguages) {
+      const code = getLocaleCode(lang)
+      if (
+        code !== primaryLanguage &&
+        !alternativeLanguageCodes.includes(code)
+      ) {
+        alternativeLanguageCodes.push(code)
+        if (alternativeLanguageCodes.length >= 3) break
+      }
+    }
+  } else if (isAutoDetect) {
+    // Sensible defaults for auto-detect when no candidates provided
+    alternativeLanguageCodes.push('hi-IN', 'es-ES')
+  }
+
+  // ---------------------------------------------------------------------------
+  // Extract raw PCM (Google STT expects LINEAR16, no WAV header)
+  // ---------------------------------------------------------------------------
+  const pcmData = extractPcmFromWav(audioData)
+  if (!pcmData || pcmData.length < 100) {
+    throw new Error('Could not extract PCM data from WAV buffer')
+  }
+
+  const audioContent = pcmData.toString('base64')
+
+  // ---------------------------------------------------------------------------
+  // Request loop with retries
+  // ---------------------------------------------------------------------------
   let attempts = 0
   let lastError = null
-  const retryDelay = 100 // Reduced retry delay
 
   while (attempts < maxRetries) {
-    let recognizer = null
     try {
-      // Try to get cached speech config first
-      let speechConfig = speechConfigPool.get(sourceLanguage)
+      console.log(
+        `[STT] Google Speech attempt ${attempts + 1}/${maxRetries} – ` +
+        `language: ${primaryLanguage}, pcm: ${pcmData.length} bytes` +
+        (alternativeLanguageCodes.length
+          ? `, alternatives: ${alternativeLanguageCodes.join(', ')}`
+          : '')
+      )
 
-      if (!speechConfig) {
-
-        speechConfig = sdk.SpeechConfig.fromSubscription(
-          SPEECH_KEY,
-          SPEECH_REGION
-        )
-        speechConfig.speechRecognitionLanguage = sourceLanguage
-        speechConfig.enableDictation()
-
-        // Cache the config for reuse
-        speechConfigPool.set(sourceLanguage, speechConfig)
+      const config = {
+        encoding: 'LINEAR16',
+        sampleRateHertz: 16000,
+        audioChannelCount: 1,
+        languageCode: primaryLanguage,
+        enableAutomaticPunctuation: true,
+        // 'latest_short' is optimised for clips shorter than ~1 minute
+        model: 'latest_short'
       }
 
-      // Optimize audio configuration
-      const pushStream = sdk.AudioInputStream.createPushStream()
-      const audioConfig = sdk.AudioConfig.fromStreamInput(pushStream)
+      if (alternativeLanguageCodes.length > 0) {
+        config.alternativeLanguageCodes = alternativeLanguageCodes
+      }
 
-      recognizer = new sdk.SpeechRecognizer(speechConfig, audioConfig)
-
-      // Write audio data to stream with larger chunks for better performance
-      const chunkSize = 16384 // Doubled chunk size
-      let offset = 44 // Skip WAV header
-
-      // Process in background to not block the main thread
-      setTimeout(() => {
-        for (let i = offset; i < audioData.length; i += chunkSize) {
-          const chunk = audioData.slice(
-            i,
-            Math.min(i + chunkSize, audioData.length)
-          )
-          pushStream.write(chunk)
-        }
-        pushStream.close()
-      }, 0)
-
-      const result = await new Promise((resolve, reject) => {
-        let recognizedText = ''
-        let recognitionTimeout
-        let hasReceivedAnyResult = false
-
-        recognizer.recognized = (s, e) => {
-          hasReceivedAnyResult = true
-          console.log(
-            `[STT] Recognition result reason: ${
-              sdk.ResultReason[e.result.reason]
-            }`
-          )
-
-          if (e.result.reason === sdk.ResultReason.RecognizedSpeech) {
-            const text = e.result.text.trim()
-            if (text) {
-
-              recognizedText += ' ' + text
-            } else {
-
-            }
-          } else if (e.result.reason === sdk.ResultReason.NoMatch) {
-
-            const noMatchDetail = sdk.NoMatchDetails.fromResult(e.result)
-            console.log(
-              `[STT] NoMatch details - Reason: ${
-                sdk.NoMatchReason[noMatchDetail.reason]
-              }`
-            )
-          }
-        }
-
-        recognizer.canceled = (s, e) => {
-          console.error(
-            `[STT] Recognition canceled - Reason: ${
-              sdk.CancellationReason[e.reason]
-            }`
-          )
-
-          if (e.reason === sdk.CancellationReason.Error) {
-            clearTimeout(recognitionTimeout)
-            console.error(
-              `[STT] Error code: ${e.errorCode}, Error details: ${e.errorDetails}`
-            )
-
-            // Check for specific error conditions
-            if (e.errorDetails.includes('language') || e.errorCode === 1007) {
-              reject(
-                new Error(
-                  `Unsupported language configuration: ${sourceLanguage}`
-                )
-              )
-            } else {
-              reject(new Error(`Recognition error: ${e.errorDetails}`))
-            }
-          } else {
-
-          }
-
-          stopRecognition()
-        }
-
-        recognizer.sessionStopped = () => {
-
-          stopRecognition()
-        }
-
-        function stopRecognition () {
-          clearTimeout(recognitionTimeout)
-          recognizer.stopContinuousRecognitionAsync(
-            () => {
-              const finalText = recognizedText.trim()
-              console.log(
-                `[STT] Final recognized text: "${finalText}" (${finalText.length} chars, hasReceivedAnyResult: ${hasReceivedAnyResult})`
-              )
-              resolve(finalText)
-            },
-            err => {
-              console.error('[STT] Error stopping recognition:', err)
-              reject(err)
-            }
-          )
-        }
-
-        // Start recognition
-        recognizer.startContinuousRecognitionAsync(
-          () => {
-            console.log('[STT] Recognition started successfully')
-            // Set recognition timeout
-            recognitionTimeout = setTimeout(() => {
-              const finalText = recognizedText.trim()
-              if (!finalText) {
-                console.warn('[STT] Recognition timeout - no speech detected')
-                if (!hasReceivedAnyResult) {
-                  console.warn(
-                    '[STT] No recognition events received at all - possible audio format issue'
-                  )
-                }
-              }
-              stopRecognition()
-            }, 4000) // Reduced timeout for faster processing
-          },
-          err => {
-            console.error('[STT] Failed to start recognition:', err)
-            reject(err)
-          }
-        )
+      const [response] = await sttClient.recognize({
+        audio: { content: audioContent },
+        config
       })
 
-      // Check if result is empty
-      if (!result || result.length === 0) {
-        console.warn(
-          `[STT] Empty result returned for language ${sourceLanguage}, attempt ${
-            attempts + 1
-          }/${maxRetries}`
-        )
-        // This is not necessarily an error - might just be silence
-        return '' // Return empty string instead of throwing error
+      if (!response.results || response.results.length === 0) {
+        console.warn('[STT] No speech detected (empty results)')
+        return ''
+      }
+
+      const transcripts = response.results
+        .map(result => (result.alternatives?.[0]?.transcript ?? '').trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim()
+
+      if (!transcripts) {
+        console.warn('[STT] All result alternatives were empty')
+        return ''
       }
 
       console.log(
-        `[STT] Success for language ${sourceLanguage}: "${result.substring(
-          0,
-          50
-        )}..." (${result.length} chars)`
+        `[STT] Transcribed: "${transcripts.substring(0, 80)}${
+          transcripts.length > 80 ? '…' : ''
+        }" (${transcripts.length} chars)`
       )
-      return result
+      return transcripts
     } catch (error) {
       lastError = error
       attempts++
-
       console.error(
-        `[STT] Attempt ${attempts}/${maxRetries} failed for ${sourceLanguage}:`,
+        `[STT] Attempt ${attempts}/${maxRetries} failed:`,
         error.message
       )
 
-      // Clean up resources properly
-      if (recognizer) {
-        await new Promise(resolve => {
-          recognizer.close(resolve, resolve)
-        })
-      }
-
       if (attempts < maxRetries) {
-        console.log(`[STT] Retrying in ${retryDelay}ms...`)
-        await new Promise(resolve => setTimeout(resolve, retryDelay))
-        continue
+        // Exponential back-off (100 ms, 200 ms, …)
+        await new Promise(resolve => setTimeout(resolve, 100 * attempts))
       }
-
-      console.error(
-        `[STT] All ${maxRetries} attempts failed for ${sourceLanguage}`
-      )
-      throw lastError
     }
   }
+
+  throw lastError || new Error('Speech-to-text failed after all attempts')
 }
 
 module.exports = {
   speechToText,
-  getValidLanguageCode
+  getValidLanguageCode,
+  AUTO_DETECT_LANGUAGES
 }

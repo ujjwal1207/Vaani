@@ -22,16 +22,39 @@ const handleRoomMessage = async (
   translations,
   users
 ) => {
-  console.log('[PARALLEL] Processing room message. Room ID:', roomId)
+  console.log('[ROOM] Processing room message. Room ID:', roomId)
   newMessage.room = roomId
   newMessage.isGroupMessage = true
 
-  const roomUsers = await User.find({
-    _id: { $ne: socket.user.userId }
-  }).select('_id preferredLanguage')
+  // ---- Scope user lookup to actual room members ----
+  // Use Socket.IO's adapter to get only the sockets currently in the room,
+  // then resolve their userIds via the in-memory `users` map. This avoids
+  // a full-collection User.find() on every room message.
+  const memberSocketIds = io.sockets.adapter.rooms.get(roomId) || new Set()
+  const memberUserIds = new Set()
+  for (const sid of memberSocketIds) {
+    const userId = users[sid]?.userId
+    if (userId && userId !== socket.user.userId) {
+      memberUserIds.add(userId.toString())
+    }
+  }
+
+  let roomUsers = []
+  if (memberUserIds.size > 0) {
+    // Only fetch the user docs we actually need
+    roomUsers = await User.find({
+      _id: { $in: Array.from(memberUserIds) }
+    }).select('_id preferredLanguage')
+  } else {
+    // No one is currently connected to this room besides the sender.
+    // Still translate to languages we might need on rehydration — but skip
+    // the expensive global User scan; the message will be persisted and any
+    // late joiner reads it from the DB.
+    console.log('[ROOM] No other connected members; persisting only')
+  }
 
   console.log(
-    `[PARALLEL] Room message from ${socket.user.userId} to ${roomUsers.length} users`
+    `[ROOM] Room message from ${socket.user.userId} to ${roomUsers.length} connected members`
   )
 
   //languages needed for translation
@@ -71,44 +94,19 @@ const handleRoomMessage = async (
 
   newMessage.translations = translations
 
-  // ===== OPTIMIZATION #2: Save message asynchronously (fire and forget) =====
-  newMessage
-    .save()
-    .then(() =>
-      console.log('[PARALLEL] Room message saved to database:', newMessage._id)
-    )
-    .catch(err => console.error('[PARALLEL] Failed to save room message:', err))
-
-  // Don't wait for DB save - send messages immediately
-  console.log('[PARALLEL] Broadcasting message to room users')
-
-  // ===== OPTIMIZATION #2: Send to all users without waiting for DB =====
-  // Send to everyone in the room
-  for (const roomUser of roomUsers) {
-    const userSocketId = Object.keys(users).find(
-      key => users[key].userId === roomUser._id.toString()
-    )
-
-    if (userSocketId) {
-      const userLang = roomUser.preferredLanguage || 'en'
-      const messageToSend = {
-        _id: newMessage._id,
-        sender: socket.user.userId,
-        content: translations.get(userLang) || message,
-        originalContent: message,
-        originalLanguage,
-        translations: Object.fromEntries(translations),
-        room: roomId,
-        isGroupMessage: true,
-        timestamp: newMessage.timestamp
-      }
-
-      io.to(userSocketId).emit('receiveMessage', messageToSend)
-    }
+  try {
+    await newMessage.save()
+    console.log('[PARALLEL] Room message saved to database:', newMessage._id)
+  } catch (err) {
+    console.error('[PARALLEL] Failed to save room message:', err)
+    socket.emit('error', {
+      message: 'Failed to deliver message',
+      reason: 'persist_failed'
+    })
+    return
   }
 
-  // Send back to sender
-  socket.emit('receiveMessage', {
+  const messageToSend = {
     _id: newMessage._id,
     sender: socket.user.userId,
     content: message,
@@ -118,7 +116,24 @@ const handleRoomMessage = async (
     room: roomId,
     isGroupMessage: true,
     timestamp: newMessage.timestamp
-  })
+  }
+
+  // Single room broadcast to everyone except the sender, then echo back to sender.
+  // Falls back to per-user emit if sender's socket is not yet joined to the room.
+  if (socket.rooms?.has(roomId)) {
+    socket.to(roomId).emit('receiveMessage', messageToSend)
+  } else {
+    for (const roomUser of roomUsers) {
+      const userSocketId = Object.keys(users).find(
+        key => users[key].userId === roomUser._id.toString()
+      )
+      if (userSocketId) {
+        io.to(userSocketId).emit('receiveMessage', messageToSend)
+      }
+    }
+  }
+
+  socket.emit('receiveMessage', messageToSend)
 }
 
 /**
@@ -193,21 +208,24 @@ const handleDirectMessage = async (
   newMessage.receiver = receiverId
   newMessage.translations = translations
 
-  // ===== OPTIMIZATION #2: Save message without waiting (fire and forget for faster response) =====
-  // Save message asynchronously - don't wait for DB write to complete
-  newMessage
-    .save()
-    .then(() =>
-      console.log('[PARALLEL] Message saved to database:', newMessage._id)
-    )
-    .catch(err => console.error('[PARALLEL] Failed to save message:', err))
+  try {
+    await newMessage.save()
+    console.log('[PARALLEL] Message saved to database:', newMessage._id)
+  } catch (err) {
+    console.error('[PARALLEL] Failed to save message:', err)
+    socket.emit('error', {
+      message: 'Failed to deliver message',
+      reason: 'persist_failed'
+    })
+    return
+  }
 
   // Message object for sending (use optimistic _id from newMessage)
   const messageToSend = {
     _id: newMessage._id,
     sender: socket.user.userId,
     receiver: receiverId,
-    content: translations.get(receiverLang) || message,
+    content: message,
     originalContent: message,
     originalLanguage,
     translations: Object.fromEntries(translations),

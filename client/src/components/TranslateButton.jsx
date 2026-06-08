@@ -12,6 +12,11 @@ const TranslateButton = ({
   const [isTranslating, setIsTranslating] = useState(false);
   const [translationProgress, setTranslationProgress] = useState(0);
 
+  const isIncomingMessage = (msg) => {
+    const senderId = msg?.sender?._id || msg?.sender;
+    return Boolean(senderId && currentUserId && senderId !== currentUserId);
+  };
+
   const handleTranslateAll = async () => {
     if (!messages || messages.length === 0) return;
 
@@ -21,6 +26,8 @@ const TranslateButton = ({
     try {
       // Filter messages that need translation (exclude already translated messages)
       const messagesToTranslate = messages.filter(msg => {
+        if (!isIncomingMessage(msg)) return false;
+
         const hasTranslation = msg.translations && 
           typeof msg.translations === 'object' && 
           msg.translations[preferredLanguage];
@@ -75,6 +82,8 @@ const TranslateButton = ({
   };
 
   const untranslatedCount = messages ? messages.filter(msg => {
+    if (!isIncomingMessage(msg)) return false;
+
     const hasTranslation = msg.translations && 
       typeof msg.translations === 'object' && 
       msg.translations[preferredLanguage];

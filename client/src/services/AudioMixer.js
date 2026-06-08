@@ -258,74 +258,34 @@ class AudioMixer {
         }
       }
 
-      // Add visible indication that audio is being played
-      const audioIndicator = document.createElement('div');
-      audioIndicator.innerHTML = '🔊 Playing Audio...';
-      audioIndicator.style.position = 'fixed';
-      audioIndicator.style.bottom = '20px';
-      audioIndicator.style.right = '20px';
-      audioIndicator.style.backgroundColor = 'rgba(0,0,0,0.7)';
-      audioIndicator.style.color = 'white';
-      audioIndicator.style.padding = '10px';
-      audioIndicator.style.borderRadius = '5px';
-      audioIndicator.style.zIndex = '9999';
-      document.body.appendChild(audioIndicator);
-
       // Decode the audio data
-      console.log('AudioMixer: Decoding audio data...');
-      
-      // Try different decoding approaches
       let audioBuffer;
       try {
         audioBuffer = await this.audioContext.decodeAudioData(arrayBuffer);
       } catch (decodeError) {
         console.warn('AudioMixer: Standard decoding failed, trying legacy callback approach:', decodeError);
-        
         // Try legacy callback approach as fallback
         audioBuffer = await new Promise((resolve, reject) => {
           this.audioContext.decodeAudioData(
-            arrayBuffer, 
+            arrayBuffer,
             (buffer) => resolve(buffer),
             (err) => reject(new Error('Legacy decoding failed: ' + err))
           );
         });
       }
-      
-      console.log('AudioMixer: Audio data decoded successfully, creating source...');
-      
-      // Create a buffer source
+
+      // Create a buffer source and play
       const source = this.audioContext.createBufferSource();
       source.buffer = audioBuffer;
-      
-      // Connect to destination (speakers)
       source.connect(this.audioContext.destination);
-      
-      // Play the audio
       source.start(0);
-      
-      console.log('AudioMixer: Playing translated audio:', {
-        duration: audioBuffer.duration,
-        sampleRate: audioBuffer.sampleRate,
-        numberOfChannels: audioBuffer.numberOfChannels
-      });
-      
+
       return new Promise((resolve) => {
-        source.onended = () => {
-          console.log('AudioMixer: Audio playback completed');
-          if (document.body.contains(audioIndicator)) {
-            document.body.removeChild(audioIndicator);
-          }
-          resolve();
-        };
-        
+        let settled = false;
+        const finish = () => { if (!settled) { settled = true; resolve(); } };
+        source.onended = finish;
         // Safety timeout in case onended doesn't fire
-        setTimeout(() => {
-          console.log('AudioMixer: Playback timeout reached');
-          if (document.body.contains(audioIndicator)) {
-            document.body.removeChild(audioIndicator);
-          }
-          resolve();
-        }, (audioBuffer.duration * 1000) + 2000); // Audio duration + 2 seconds buffer
+        setTimeout(finish, (audioBuffer.duration * 1000) + 2000);
       });
     } catch (error) {
       console.error('AudioMixer: Error playing translated audio:', error);

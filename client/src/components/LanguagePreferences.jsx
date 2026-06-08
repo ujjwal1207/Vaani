@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from "react";
 import Select from "react-select";
 import axios from "axios";
+import {
+  FALLBACK_LANGUAGE_OPTIONS,
+  SUPPORTED_LANGUAGE_CODES,
+  normalizeSupportedLanguageCode,
+} from "../constants/supportedLanguages";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
 
@@ -14,18 +19,33 @@ export const LanguagePreferences = ({ selectedLanguage, onLanguageChange }) => {
     const fetchLanguages = async () => {
       try {
         const response = await axios.get(`${API_URL}/api/translator/languages`);
-        // Transform the Azure languages data into the format required by react-select
-        const formattedLanguages = Object.entries(response.data).map(
-          ([code, details]) => ({
-            value: code,
-            label: details.name,
-            nativeName: details.nativeName,
+        // Keep the dropdown aligned with supported speech languages only.
+        const formattedLanguages = Object.entries(response.data)
+          .filter(([code]) =>
+            SUPPORTED_LANGUAGE_CODES.has(
+              String(code || "")
+                .toLowerCase()
+                .split("-")[0]
+            )
+          )
+          .map(([code, details]) => {
+            const normalizedCode = normalizeSupportedLanguageCode(code);
+            return {
+              value: normalizedCode,
+              label: details.name,
+              nativeName: details.nativeName,
+            };
           })
-        );
-        setLanguages(formattedLanguages);
+          .sort((a, b) => a.label.localeCompare(b.label));
+
+        if (formattedLanguages.length > 0) {
+          setLanguages(formattedLanguages);
+        } else {
+          setLanguages(FALLBACK_LANGUAGE_OPTIONS);
+        }
       } catch (err) {
         console.error("Error fetching languages:", err);
-        setError("Failed to load languages");
+        setLanguages(FALLBACK_LANGUAGE_OPTIONS);
       } finally {
         setLoading(false);
       }
@@ -117,7 +137,14 @@ export const LanguagePreferences = ({ selectedLanguage, onLanguageChange }) => {
   return (
     <div className="w-48">
       <Select
-        value={languages.find((lang) => lang.value === selectedLanguage)}
+        value={
+          languages.find((lang) => lang.value === selectedLanguage) ||
+          languages.find(
+            (lang) =>
+              lang.value === normalizeSupportedLanguageCode(selectedLanguage)
+          ) ||
+          languages.find((lang) => lang.value === "en")
+        }
         onChange={handleLanguageChange}
         options={languages}
         className="basic-single"

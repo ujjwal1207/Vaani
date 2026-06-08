@@ -221,6 +221,49 @@ class CallSoundPlayer {
     }
   }
 
+  // Create a temporary button to satisfy browser autoplay policies.
+  _createSoundUnlockButton(label, onUnlock) {
+    try {
+      if (document.getElementById('vaani-sound-unlock')) return;
+
+      const button = document.createElement('button');
+      button.id = 'vaani-sound-unlock';
+      button.textContent = label || 'Enable sound';
+      button.style.position = 'fixed';
+      button.style.bottom = '16px';
+      button.style.right = '16px';
+      button.style.zIndex = '9999';
+      button.style.padding = '10px 14px';
+      button.style.border = 'none';
+      button.style.borderRadius = '10px';
+      button.style.background = '#16a34a';
+      button.style.color = '#ffffff';
+      button.style.cursor = 'pointer';
+      button.style.boxShadow = '0 6px 20px rgba(0,0,0,0.2)';
+
+      const cleanup = () => {
+        if (button.parentNode) {
+          button.parentNode.removeChild(button);
+        }
+      };
+
+      button.addEventListener('click', () => {
+        try {
+          if (typeof onUnlock === 'function') {
+            onUnlock();
+          }
+        } finally {
+          cleanup();
+        }
+      });
+
+      document.body.appendChild(button);
+      setTimeout(cleanup, 8000);
+    } catch (error) {
+      console.warn('Unable to create sound unlock button:', error);
+    }
+  }
+
   // Clean up resources
   cleanup() {
     this.stopAll();

@@ -36,4 +36,11 @@ const userSchema = new mongoose.Schema({
   }]
 }, { timestamps: true });
 
+// ---- Indexes ----
+// username and mobileNumber are auto-indexed by `unique: true`.
+// Add covering indexes for presence + recency scans.
+userSchema.index({ status: 1, lastActive: -1 });
+userSchema.index({ socketId: 1 });
+userSchema.index({ friends: 1 }); // for "who am I friends with" queries
+
 module.exports = mongoose.model('User', userSchema);

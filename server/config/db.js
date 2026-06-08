@@ -8,8 +8,14 @@ const connectDB = async () => {
       throw new Error('MongoDB URI is not defined in environment variables');
     }
     
-    // Connect with mongoose 7.x+ options
-    await mongoose.connect(mongoURI);
+    // Connect with mongoose 7.x+ options + tuned pool/timeouts
+    await mongoose.connect(mongoURI, {
+      maxPoolSize: 20,                // up from default 100 to bound mem; tune per load
+      minPoolSize: 2,
+      serverSelectionTimeoutMS: 5000, // fail fast on bad DNS / dead replica
+      socketTimeoutMS: 45000,
+      family: 4                       // prefer IPv4 — avoids slow IPv6 fallback on some hosts
+    });
     
     console.log('MongoDB connected successfully');
     return mongoose.connection;

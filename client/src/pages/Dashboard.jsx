@@ -7,8 +7,11 @@ import Header from "../components/Header";
 import ContactList from "../components/ContactList";
 import MessageSection from "../components/MessageSection";
 import socketManager from "../utils/socketManager";
+import { RTC_CONFIG } from "../utils/webrtcConfig";
 import Loader from "../components/Loader";
+import CallLanguageModal from "../components/CallLanguageModal";
 import { chatApi } from "../services/Api";
+import { isVoiceSupported, normalizeVoiceLanguageCode } from "../constants/supportedLanguages";
 
 // API base URL
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
@@ -40,6 +43,7 @@ const Dashboard = () => {
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [callInfo, setCallInfo] = useState(null);
   const [preCallLanguage, setPreCallLanguage] = useState(null);
+  const [pendingCall, setPendingCall] = useState(null); // { type } shown in CallLanguageModal
   const [loading, setLoading] = useState(true);
   const [loadingMessage, setLoadingMessage] = useState("Authenticating...");
 
@@ -245,26 +249,11 @@ const Dashboard = () => {
         peerConnection.close();
       }
 
-      // Create peer connection with ICE servers
+      // Create peer connection with the shared ICE config (STUN + TURN).
+      // Defined in utils/webrtcConfig.js so it can be tuned in one place.
       const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-          // Add TURN server if available
-          // {
-          //   urls: 'turn:your-turn-server.com:3478',
-          //   username: 'username',
-          //   credential: 'password'
-          // }
-        ],
-        iceCandidatePoolSize: 10,
-        bundlePolicy: "max-bundle",
-        rtcpMuxPolicy: "require",
-        // Enable mandatory encryption
-        iceTransportPolicy: "all",
-        // Set reliability options
+        ...RTC_CONFIG,
         sdpSemantics: "unified-plan",
-        // Add specific audio configuration
         rtcAudioJitterBufferMaxPackets: 500,
         rtcAudioJitterBufferFastAccelerate: true,
       });
@@ -485,8 +474,11 @@ const Dashboard = () => {
     // Initial fetch
     fetchUsers();
 
-    // Set up periodic refresh with more frequent updates (every 10 seconds)
-    const interval = setInterval(fetchUsers, 10000);
+    // Periodic refresh as a safety net. Presence changes already arrive via
+    // socket userJoined/userLeft events, so this only needs to be an
+    // occasional reconciliation — 30s instead of 10s cuts the redundant
+    // /api/auth/users traffic by 3x without users noticing stale presence.
+    const interval = setInterval(fetchUsers, 30000);
 
     return () => clearInterval(interval);
   }, [isAuthenticated, user]);
@@ -633,6 +625,37 @@ const Dashboard = () => {
     }
   };
 
+  // Open language picker before starting a call. MessageSection calls this
+  // via the `startCall` prop; the actual WebRTC handshake runs in `startCall`
+  // once the user confirms a voice-supported language.
+  const requestCall = (type = "video") => {
+    if (!selectedUser) {
+      alert("Please select a user to call");
+      return;
+    }
+    setPendingCall({ type });
+  };
+
+  const confirmCallLanguage = async (chosenLanguage) => {
+    const type = pendingCall?.type || "video";
+    setPendingCall(null);
+
+    const normalized = normalizeVoiceLanguageCode(chosenLanguage);
+    if (normalized !== currentLanguage) {
+      // Remember the message-translation language so it's restored after the
+      // call ends. The "callEnded" handler already does this for incoming
+      // calls; setting it here covers outgoing calls too.
+      setPreCallLanguage(currentLanguage);
+      try {
+        await changeLanguage(normalized);
+      } catch (err) {
+        console.warn("Failed to switch language before call:", err);
+      }
+    }
+
+    await startCall(type);
+  };
+
   // Start call
   const startCall = async (type = "video") => {
     if (!selectedUser) {
@@ -679,11 +702,14 @@ const Dashboard = () => {
       // Create RTCPeerConnection first
       const pc = await setupWebRTC();
 
-      // Set up media stream
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: type === "video",
-        audio: true,
-      });
+      // Set up media stream — use the SAME optimized helper as answerCall.
+      // The raw `{ audio: true }` constraint omits echoCancellation /
+      // noiseSuppression / autoGainControl, which lets the mic pick up the
+      // speaker's playback of the translated TTS reply. Google STT then
+      // transcribes the original utterance AND its echoed playback,
+      // producing transcripts like "How are you, how are you" within a
+      // single final result.
+      const stream = await getOptimizedUserMedia(type);
 
       // Set local stream before adding tracks
       setLocalStream(stream);
@@ -787,7 +813,7 @@ const Dashboard = () => {
       // Store caller info as the selected user for the receiver
       if (callerInfo) {
         console.log("callerInfo:", callerInfo);
-        setCallParticipant(callerInfo);
+        setSelectedUser(callerInfo);
       }
 
       // Get local stream with user's camera and microphone
@@ -1158,7 +1184,7 @@ const Dashboard = () => {
           handleFileChange={handleFileChange}
           isTyping={isTyping}
           user={user}
-          startCall={startCall}
+          startCall={requestCall}
           isCallActive={isCallActive}
           localVideoRef={localVideoRef}
           remoteVideoRef={remoteVideoRef}
@@ -1177,6 +1203,17 @@ const Dashboard = () => {
           socket={socket}
         />
       </div>
+
+      <CallLanguageModal
+        isOpen={!!pendingCall}
+        callType={pendingCall?.type}
+        contactName={selectedUser?.name || selectedUser?.username}
+        defaultLanguage={
+          isVoiceSupported(currentLanguage) ? currentLanguage : "en"
+        }
+        onCancel={() => setPendingCall(null)}
+        onConfirm={confirmCallLanguage}
+      />
     </div>
   );
 };

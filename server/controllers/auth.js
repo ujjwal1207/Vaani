@@ -6,6 +6,10 @@ const register = async (req, res) => {
   const { username, mobileNumber, password } = req.body;
 
   try {
+    if (!username || !mobileNumber || !password) {
+      return res.status(400).json({ error: 'Username, mobile number, and password are required' });
+    }
+
     // Check if mobile number already exists
     const existingMobile = await User.findOne({ mobileNumber });
     if (existingMobile) {
@@ -21,18 +25,41 @@ const register = async (req, res) => {
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
     
-    // Create new user with email explicitly set to undefined
+    // Create new user without optional email field
     const user = new User({ 
       username, 
       mobileNumber, 
-      password: hashedPassword,
-      email: undefined  // Explicitly set to undefined to avoid null
+      password: hashedPassword
     });
     
     await user.save();
     res.status(201).json({ message: 'User registered successfully' });
   } catch (err) {
     console.error('Registration error:', err);
+
+    // Handle Mongo duplicate key errors (e.g., lingering unique indexes)
+    if (err && err.code === 11000) {
+      const field = Object.keys(err.keyPattern || err.keyValue || {})[0];
+
+      if (field === 'mobileNumber') {
+        return res.status(400).json({ error: 'Mobile number already registered' });
+      }
+
+      if (field === 'username') {
+        return res.status(400).json({ error: 'Username already taken' });
+      }
+
+      if (field === 'email') {
+        return res.status(400).json({ error: 'Email already in use due to existing index. Contact support to clean legacy data/index.' });
+      }
+
+      return res.status(400).json({ error: `Duplicate value for ${field || 'a unique field'}` });
+    }
+
+    if (err && err.name === 'ValidationError') {
+      return res.status(400).json({ error: err.message });
+    }
+
     res.status(500).json({ error: 'Registration failed' });
   }
 };

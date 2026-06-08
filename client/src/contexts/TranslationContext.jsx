@@ -1,5 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
+import {
+  FALLBACK_LANGUAGE_OPTIONS,
+  normalizeSupportedLanguageCode
+} from '../constants/supportedLanguages';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001';
 
@@ -9,19 +13,10 @@ export const TranslationContext = createContext();
 // Translation cache to store previously translated text
 const translationCache = new Map();
 
-// Available languages
-const AVAILABLE_LANGUAGES = [
-  { value: 'en', label: 'English' },
-  { value: 'hi', label: 'Hindi' },
-  { value: 'es', label: 'Spanish' },
-  { value: 'fr', label: 'French' },
-  { value: 'de', label: 'German' },
-  { value: 'it', label: 'Italian' },
-  { value: 'ja', label: 'Japanese' },
-  { value: 'ko', label: 'Korean' },
-  { value: 'zh', label: 'Chinese' },
-  { value: 'ar', label: 'Arabic' },
-];
+const AVAILABLE_LANGUAGES = FALLBACK_LANGUAGE_OPTIONS.map(({ value, label }) => ({
+  value,
+  label
+}));
 
 // UI translations for common text
 const UI_TRANSLATIONS = {
@@ -58,14 +53,16 @@ const UI_TRANSLATIONS = {
 
 export const TranslationProvider = ({ children }) => {
   const [currentLanguage, setCurrentLanguage] = useState(() => {
-    return localStorage.getItem('preferredLanguage') || 'en';
+    return normalizeSupportedLanguageCode(localStorage.getItem('preferredLanguage') || 'en');
   });
 
   // Load saved language preference on mount
   useEffect(() => {
     const savedLanguage = localStorage.getItem('preferredLanguage');
     if (savedLanguage) {
-      setCurrentLanguage(savedLanguage);
+      const normalizedLanguage = normalizeSupportedLanguageCode(savedLanguage);
+      setCurrentLanguage(normalizedLanguage);
+      localStorage.setItem('preferredLanguage', normalizedLanguage);
     }
   }, []);
 
@@ -77,6 +74,8 @@ export const TranslationProvider = ({ children }) => {
   // Function to change the current language
   const changeLanguage = async (language) => {
     try {
+      const normalizedLanguage = normalizeSupportedLanguageCode(language);
+
       // Get the auth token
       const token = localStorage.getItem('token');
       if (!token) {
@@ -87,7 +86,7 @@ export const TranslationProvider = ({ children }) => {
       // Update language preference in the backend
       await axios.put(
         `${API_URL}/api/auth/language`,
-        { language },
+        { language: normalizedLanguage },
         {
           headers: {
             'x-auth-token': token
@@ -96,8 +95,8 @@ export const TranslationProvider = ({ children }) => {
       );
 
       // Update local state and storage
-      setCurrentLanguage(language);
-      localStorage.setItem('preferredLanguage', language);
+      setCurrentLanguage(normalizedLanguage);
+      localStorage.setItem('preferredLanguage', normalizedLanguage);
       
       // Clear translation cache when language changes
       translationCache.clear();

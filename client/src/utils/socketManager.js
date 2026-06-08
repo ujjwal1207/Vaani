@@ -1,8 +1,25 @@
 import { io } from 'socket.io-client';
 
+// ---- Logging gates ----
+// Event-level logs are noisy and break under streaming audio (binary payloads
+// fire ~25 times/sec). We keep them in dev only, and never log streamAudio.
+const IS_DEV = typeof import.meta !== 'undefined' && import.meta.env?.DEV
+const NOISY_EVENTS = new Set(['streamAudio', 'streamInterim'])
+const shouldLogEvent = event => IS_DEV && !NOISY_EVENTS.has(event)
+const summarize = arg => {
+  if (arg == null) return 'no data'
+  if (arg instanceof ArrayBuffer) return `<ArrayBuffer ${arg.byteLength}B>`
+  if (ArrayBuffer.isView(arg)) return `<${arg.constructor.name} ${arg.byteLength}B>`
+  try {
+    return JSON.stringify(arg).slice(0, 160)
+  } catch {
+    return '<unserializable>'
+  }
+}
+
 /**
  * Socket.IO Connection Manager
- * 
+ *
  * This utility provides a robust way to manage Socket.IO connections
  * with fallback mechanisms for Azure App Service WebSocket issues.
  */
@@ -120,14 +137,11 @@ class SocketManager {
    * This is needed when the socket connection is reestablished
    */
   reregisterAllEventHandlers() {
-    console.log('Reregistering all event handlers with socket');
-    
     // First remove all existing socket listeners except built-in ones
     if (this.socket) {
       for (const [event] of this.eventHandlers.entries()) {
         if (!['connect', 'connect_error', 'disconnect'].includes(event)) {
           this.socket.removeAllListeners(event);
-          console.log(`Removed all socket listeners for event: ${event}`);
         }
       }
       
@@ -136,10 +150,11 @@ class SocketManager {
         if (!['connect', 'connect_error', 'disconnect'].includes(event)) {
           // Only register socket event once for each event type
           this.socket.on(event, (...args) => {
-            console.log(`Received '${event}' event from server:`, args[0] ? JSON.stringify(args[0]).substring(0, 200) + '...' : 'no data');
+            if (shouldLogEvent(event)) {
+              console.log(`Received '${event}':`, summarize(args[0]));
+            }
             this.triggerEvent(event, ...args);
           });
-          console.log(`Reregistered socket listener for event: ${event} with ${handlers.length} handlers`);
         }
       }
     }
@@ -157,14 +172,15 @@ class SocketManager {
       // Only register socket listener for custom events (not built-in ones we handle above)
       if (!['connect', 'connect_error', 'disconnect'].includes(event)) {
         this.socket?.on(event, (...args) => {
-          console.log(`Received '${event}' event from server:`, args[0] ? JSON.stringify(args[0]).substring(0, 200) + '...' : 'no data');
+          if (shouldLogEvent(event)) {
+            console.log(`Received '${event}':`, summarize(args[0]));
+          }
           this.triggerEvent(event, ...args);
         });
       }
     }
-    
+
     this.eventHandlers.get(event).push(handler);
-    console.log(`Registered handler for '${event}' event, total handlers: ${this.eventHandlers.get(event).length}`);
   }
 
   /**
@@ -181,19 +197,10 @@ class SocketManager {
       // Remove specific handler
       const handlers = this.eventHandlers.get(event);
       const index = handlers.indexOf(handler);
-      if (index !== -1) {
-        handlers.splice(index, 1);
-        console.log(`Removed specific handler for '${event}' event, remaining: ${handlers.length}`);
-      }
-      
-      // Do not remove socket listener as other handlers may still be registered
+      if (index !== -1) handlers.splice(index, 1);
     } else {
       // Remove all handlers for this event but keep the socket listener
       this.eventHandlers.set(event, []);
-      console.log(`Removed all handlers for '${event}' event`);
-      
-      // We don't remove the socket listener, since we might register new handlers later
-      // The socket listener will continue to call triggerEvent, which checks if handlers exist
     }
   }
 
@@ -203,14 +210,8 @@ class SocketManager {
    * @param {...any} args - Event arguments
    */
   triggerEvent(event, ...args) {
-    if (!this.eventHandlers.has(event)) {
-      console.warn(`No handlers registered for '${event}' event`);
-      return;
-    }
-    
+    if (!this.eventHandlers.has(event)) return;
     const handlers = this.eventHandlers.get(event);
-    console.log(`Triggering ${handlers.length} handlers for '${event}' event`);
-    
     handlers.forEach(handler => {
       try {
         handler(...args);
@@ -236,7 +237,9 @@ class SocketManager {
     }
     
     try {
-      console.log(`Emitting '${event}' event to server with data:`, args[0] ? JSON.stringify(args[0]).substring(0, 200) + '...' : 'no data');
+      if (shouldLogEvent(event)) {
+        console.log(`Emitting '${event}':`, summarize(args[0]));
+      }
       this.socket.emit(event, ...args);
       return true;
     } catch (error) {

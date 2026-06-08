@@ -33,14 +33,11 @@ const getChatHistory = async (req, res) => {
       .populate('sender', 'username preferredLanguage')
       .populate('receiver', 'username preferredLanguage');
     
-    // Check if messages need translation
+    // Keep original message content in history; UI translates only on explicit action.
     const messagesWithTranslation = messages.map(message => {
       const messageObj = message.toObject();
       
-      // If the message has a translation in the user's preferred language, use it
-      if (preferredLanguage !== 'en' && messageObj.translations && messageObj.translations.has(preferredLanguage)) {
-        messageObj.content = messageObj.translations.get(preferredLanguage);
-      } else if (preferredLanguage !== messageObj.originalLanguage) {
+      if (preferredLanguage !== messageObj.originalLanguage) {
         // Mark for translation if not in user's preferred language
         messageObj.needsTranslation = true;
       }

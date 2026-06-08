@@ -7,6 +7,7 @@ const handleRooms = require('./roomHandler');
 const { handleMessaging } = require('./messageHandler');
 const handleWebRTC = require('./webrtcHandler');
 const handleAudioTranslation = require('./audioHandler');
+const handleStreamingAudio = require('./streamingAudioHandler');
 const handleDisconnect = require('./disconnectHandler');
 
 // Store active users and their rooms
@@ -26,14 +27,19 @@ const initializeSocket = (server, allowedOrigins) => {
     path: '/socket.io',
     cors: {
       origin: (origin, callback) => {
-        // Allow requests with no origin (like mobile apps or curl requests)
+        // Allow requests with no origin (mobile apps, curl, native clients).
         if (!origin || allowedOrigins.indexOf(origin) !== -1) {
-          callback(null, true);
-        } else {
-          console.warn(`Origin ${origin} not allowed by Socket.IO CORS policy`);
-          // In production, we'll allow all origins and rely on other security measures
-          callback(null, true);
+          return callback(null, true);
         }
+        // Mirror the Express CORS policy: permissive in development so local
+        // tooling (LAN IPs, alternate ports) works without env tweaks; strict
+        // in production where ALLOWED_ORIGINS must be configured.
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(`Socket.IO CORS: allowing dev origin ${origin}`);
+          return callback(null, true);
+        }
+        console.warn(`Origin ${origin} not allowed by Socket.IO CORS policy`);
+        return callback(new Error('Origin not allowed by CORS'), false);
       },
       methods: ['GET', 'POST', 'PUT', 'DELETE'],
       credentials: true,
@@ -99,9 +105,12 @@ const initializeSocket = (server, allowedOrigins) => {
     // Handle WebRTC signaling
     handleWebRTC(io, socket);
     
-    // Handle audio translation
+    // Handle audio translation (batch / legacy)
     handleAudioTranslation(io, socket, users);
-    
+
+    // Handle streaming audio translation (low-latency real-time path)
+    handleStreamingAudio(io, socket, users);
+
     // Handle disconnect
     handleDisconnect(io, socket, users, rooms);
   });

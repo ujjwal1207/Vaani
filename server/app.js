@@ -52,6 +52,11 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Compatibility health endpoint used by the client service monitor
+app.get('/status', (req, res) => {
+  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
 // Welcome route
 app.get('/', (req, res) => {
   res.send("Welcome to Vani backend API");

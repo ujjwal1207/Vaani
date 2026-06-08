@@ -4,24 +4,172 @@
  * @param {Object} socket - Socket connection
  * @param {Object} users - Active users object
  */
-const { translateSpeechTextOnly } = require('../utils/speechTranslator')
+const {
+  translateSpeech,
+  translateSpeechTextOnly
+} = require('../utils/speechTranslator')
+
+const getAudioByteLength = audio => {
+  if (!audio) return 0
+  if (Buffer.isBuffer(audio)) return audio.length
+  if (audio instanceof ArrayBuffer) return audio.byteLength
+  if (ArrayBuffer.isView(audio)) return audio.byteLength
+  if (typeof audio === 'string') return audio.length
+  if (audio.type === 'Buffer' && Array.isArray(audio.data)) return audio.data.length
+  return 0
+}
+
+const normalizeIncomingAudio = audio => {
+  if (!audio) return null
+
+  try {
+    if (Buffer.isBuffer(audio)) return audio
+    if (audio instanceof ArrayBuffer) return Buffer.from(audio)
+    if (ArrayBuffer.isView(audio)) {
+      return Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength)
+    }
+    if (typeof audio === 'string') return Buffer.from(audio, 'base64')
+    if (audio.type === 'Buffer' && Array.isArray(audio.data)) {
+      return Buffer.from(audio.data)
+    }
+    return null
+  } catch (err) {
+    console.error('Failed to normalize incoming audio payload:', err)
+    return null
+  }
+}
+
+const isNoSpeechError = errorMessage => {
+  const message = String(errorMessage || '').toLowerCase()
+  return message.includes('no speech detected') || message.includes('empty transcription')
+}
+
+const receiverSupportsTargetTTS = (receiverSocket, targetLanguage) => {
+  if (!receiverSocket) return false
+  if (receiverSocket.supportsClientTTS === false) return false
+
+  const targetPrefix = String(targetLanguage || 'en').toLowerCase().split('-')[0]
+  const supportedPrefixes = receiverSocket.supportedTTSLanguagePrefixes
+
+  if (Array.isArray(supportedPrefixes) && supportedPrefixes.length > 0) {
+    return supportedPrefixes.includes(targetPrefix)
+  }
+
+  // For older clients that don't report language support yet.
+  if (typeof receiverSocket.supportsTargetLanguageTTS === 'boolean') {
+    return receiverSocket.supportsTargetLanguageTTS
+  }
+
+  return true
+}
+
+const runTranslationPipeline = async ({
+  audioBuffer,
+  sourceLanguage,
+  targetLanguage,
+  candidateLanguages,
+  deliveryMode,
+  supportsClientTTS,
+  allowServerTTSFallback
+}) => {
+  const preferTextOnly = deliveryMode !== 'server-tts-audio'
+  const canClientSpeak = supportsClientTTS !== false
+  const allowFallback = allowServerTTSFallback !== false
+
+  if (preferTextOnly) {
+    const textOnlyResult = await translateSpeechTextOnly(
+      audioBuffer,
+      sourceLanguage,
+      targetLanguage,
+      candidateLanguages
+    )
+
+    if (textOnlyResult.text?.original) {
+      if (!canClientSpeak && allowFallback) {
+        const fallbackAudioResult = await translateSpeech(
+          audioBuffer,
+          sourceLanguage,
+          targetLanguage,
+          candidateLanguages
+        )
+        if (fallbackAudioResult.audio) {
+          return fallbackAudioResult
+        }
+      }
+      return textOnlyResult
+    }
+
+    if (!allowFallback) {
+      return textOnlyResult
+    }
+  }
+
+  return translateSpeech(
+    audioBuffer,
+    sourceLanguage,
+    targetLanguage,
+    candidateLanguages
+  )
+}
+
+const findSocketIdByUserId = (users, userId) => {
+  if (!userId) return null
+  for (const socketId of Object.keys(users)) {
+    if (users[socketId]?.userId === userId) return socketId
+  }
+  return null
+}
+
+const emitToUserSockets = (io, users, userId, eventName, payload) => {
+  let deliveredCount = 0
+  Object.keys(users).forEach(socketId => {
+    if (users[socketId]?.userId === userId) {
+      const targetSocket = io.sockets.sockets.get(socketId)
+      if (targetSocket && targetSocket.connected) {
+        targetSocket.emit(eventName, payload)
+        deliveredCount += 1
+      }
+    }
+  })
+  return deliveredCount
+}
 
 const handleAudioTranslation = (io, socket, users) => {
   // Add event listener for client-side ready state
   socket.on('audioSystemReady', data => {
     console.log('Client audio system ready:', data)
     socket.audioSystemReady = true
+    socket.supportsClientTTS = data?.supportsClientTTS !== false
+    socket.supportsTargetLanguageTTS = data?.supportsTargetLanguageTTS !== false
+    socket.supportedTTSLanguagePrefixes = Array.isArray(data?.supportedTTSLanguagePrefixes)
+      ? data.supportedTTSLanguagePrefixes
+          .map(lang => String(lang || '').toLowerCase())
+          .filter(Boolean)
+      : []
   })
 
   socket.on('translateAudio', async data => {
     try {
-      const { audio, sourceLanguage, targetLanguage, userId, requestId } = data
+      const {
+        audio,
+        sourceLanguage,
+        sourceLanguageHint,
+        targetLanguage,
+        candidateLanguages,
+        userId,
+        requestId,
+        deliveryMode,
+        supportsClientTTS,
+        allowServerTTSFallback
+      } = data
       console.log('Received audio translation request:', {
         sourceLanguage,
         targetLanguage,
         userId,
         requestId: requestId || 'none',
-        audioDataLength: audio ? audio.length : 0
+        audioDataLength: getAudioByteLength(audio),
+        deliveryMode: deliveryMode || 'text-only',
+        supportsClientTTS: supportsClientTTS !== false
       })
 
       // ADDED: Debug log for socket IDs
@@ -29,7 +177,7 @@ const handleAudioTranslation = (io, socket, users) => {
       console.log('Current socket ID:', socket.id)
 
       // Validate input data
-      if (!audio || audio.length < 100) {
+      if (!audio || getAudioByteLength(audio) < 100) {
         console.warn('Invalid audio data received')
         socket.emit('error', {
           message: 'Invalid audio data',
@@ -39,9 +187,7 @@ const handleAudioTranslation = (io, socket, users) => {
       }
 
       // Find receiver's socket ID
-      const receiverSocketId = Object.keys(users).find(
-        key => users[key].userId === userId
-      )
+      const receiverSocketId = findSocketIdByUserId(users, userId)
 
       if (!receiverSocketId) {
         console.error('Receiver not found or not online socket:', userId)
@@ -85,12 +231,9 @@ const handleAudioTranslation = (io, socket, users) => {
         console.log('⚠️ Receiver audio system not ready, sending anyway (client will handle)')
       }
 
-      // Convert base64 to buffer
-      let audioBuffer
-      try {
-        audioBuffer = Buffer.from(audio, 'base64')
-      } catch (err) {
-        console.error('Error decoding audio data:', err)
+      const audioBuffer = normalizeIncomingAudio(audio)
+      if (!audioBuffer || audioBuffer.length < 100) {
+        console.error('Error decoding audio data payload')
         socket.emit('error', {
           message: 'Invalid audio data format',
           requestId
@@ -98,16 +241,36 @@ const handleAudioTranslation = (io, socket, users) => {
         return
       }
 
-      // ===== OPTIMIZATION #3: Use text-only translation (skips server TTS) =====
-      // Server only does STT + Translation, client handles TTS locally
-      // This saves 40% server CPU and reduces network payload by 90%+
-      const result = await translateSpeechTextOnly(
+      const result = await runTranslationPipeline({
         audioBuffer,
         sourceLanguage,
-        targetLanguage
-      )
+        targetLanguage,
+        candidateLanguages: Array.from(
+          new Set([
+            sourceLanguageHint,
+            ...(Array.isArray(candidateLanguages) ? candidateLanguages : [])
+          ].filter(Boolean))
+        ),
+        deliveryMode,
+        supportsClientTTS:
+          receiverSupportsTargetTTS(receiverSocket, targetLanguage) &&
+          supportsClientTTS !== false,
+        allowServerTTSFallback
+      })
 
-      if (result.error) {
+      if (result.error && !result.text?.original) {
+        if (isNoSpeechError(result.error)) {
+          socket.emit('translationComplete', {
+            success: true,
+            delivered: false,
+            receiverConnected: isReceiverConnected,
+            requestId,
+            timestamp: Date.now(),
+            mode: 'no-speech',
+            noSpeech: true
+          })
+          return
+        }
         console.error('Speech translation error:', result.error)
         socket.emit('error', {
           message: result.error,
@@ -118,27 +281,18 @@ const handleAudioTranslation = (io, socket, users) => {
 
       if (!result.text.original || !result.text.original.trim()) {
         console.log('No speech detected or empty transcription')
-        socket.emit('error', {
-          message: 'No speech detected',
-          requestId
+        socket.emit('translationComplete', {
+          success: true,
+          delivered: false,
+          receiverConnected: isReceiverConnected,
+          requestId,
+          timestamp: Date.now(),
+          mode: 'no-speech',
+          noSpeech: true
         })
         return
       }
 
-      // ===== OPTIMIZATION #3: TEXT-ONLY MODE - Send only text, let client do TTS =====
-      console.log(
-        '[TEXT-ONLY] Broadcasting translated text to receiver (client-side TTS)'
-      )
-
-      // Send original transcript to sender (for display)
-      socket.emit('audioTranscript', {
-        text: result.text.original,
-        isLocal: true,
-        language: sourceLanguage,
-        requestId
-      })
-
-      // Send translated TEXT ONLY to receiver (90% smaller payload)
       const textPayload = {
         text: {
           original: result.text.original,
@@ -148,50 +302,40 @@ const handleAudioTranslation = (io, socket, users) => {
         targetLanguage,
         requestId,
         timestamp: Date.now(),
-        mode: 'text-only' // Flag for client-side TTS
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback'
       }
 
-      console.log('[TEXT-ONLY] Sending lightweight payload to receiver:', {
-        receiverSocketId,
-        originalLength: result.text.original.length,
-        translatedLength: result.text.translated.length,
-        payloadSize: JSON.stringify(textPayload).length,
-        estimatedSaving: '90-95% vs audio'
+      // Send transcript caption to receiver for overlay visibility.
+      emitToUserSockets(io, users, userId, 'audioTranscript', {
+        text: result.text.original,
+        isLocal: false,
+        language: sourceLanguage,
+        requestId
       })
 
-      // Send text payload to receiver with enhanced delivery
-      let deliverySuccessful = false
-      
-      try {
-        if (receiverSocket && receiverSocket.connected) {
-          // Primary delivery method - direct socket
-          receiverSocket.emit('translatedText', textPayload)
-          deliverySuccessful = true
-          console.log('✅ [TEXT-ONLY] Message delivered via direct socket')
-        } else {
-          // Fallback delivery method - room-based
-          io.to(receiverSocketId).emit('translatedText', textPayload)
-          console.log('📡 [TEXT-ONLY] Message delivered via room broadcast (fallback)')
-          deliverySuccessful = true
+      let deliveredCount = 0
+      if (result.audio) {
+        const audioPayload = {
+          ...textPayload,
+          audio: result.audio.toString('base64')
         }
-      } catch (deliveryError) {
-        console.error('❌ [TEXT-ONLY] Message delivery failed:', deliveryError)
-        
-        // Try one more fallback - broadcast to all connected sockets for this user
-        try {
-          const allSockets = io.sockets.sockets
-          for (const [socketId, sock] of allSockets) {
-            if (users[socketId]?.userId === userId && sock.connected) {
-              sock.emit('translatedText', textPayload)
-              deliverySuccessful = true
-              console.log('🔄 [TEXT-ONLY] Message delivered via user broadcast fallback')
-              break
-            }
-          }
-        } catch (fallbackError) {
-          console.error('❌ [TEXT-ONLY] All delivery methods failed:', fallbackError)
-        }
+        deliveredCount = emitToUserSockets(
+          io,
+          users,
+          userId,
+          'translatedAudio',
+          audioPayload
+        )
+      } else {
+        deliveredCount = emitToUserSockets(
+          io,
+          users,
+          userId,
+          'translatedText',
+          textPayload
+        )
       }
+      const deliverySuccessful = deliveredCount > 0
 
       // Send acknowledgment to sender with delivery status
       socket.emit('translationComplete', {
@@ -200,7 +344,7 @@ const handleAudioTranslation = (io, socket, users) => {
         receiverConnected: isReceiverConnected,
         requestId,
         timestamp: Date.now(),
-        mode: 'text-only'
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback'
       })
 
       // If delivery failed, also send an error notification
@@ -212,11 +356,12 @@ const handleAudioTranslation = (io, socket, users) => {
         })
       }
 
-      console.log('[TEXT-ONLY] Translation completed successfully:', {
+      console.log('[HYBRID] Translation completed successfully:', {
         originalLength: result.text.original.length,
         translatedLength: result.text.translated.length,
-        mode: 'text-only',
-        serverTTSSkipped: true,
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback',
+        serverTTSUsed: !!result.audio,
+        fallbackReason: result.audio ? undefined : result.error || null,
         requestId
       })
     } catch (error) {
@@ -231,17 +376,30 @@ const handleAudioTranslation = (io, socket, users) => {
   // Add handler for remote audio translation
   socket.on('translateRemoteAudio', async data => {
     try {
-      const { audio, sourceLanguage, targetLanguage, userId, requestId } = data
+      const {
+        audio,
+        sourceLanguage,
+        sourceLanguageHint,
+        targetLanguage,
+        candidateLanguages,
+        userId,
+        requestId,
+        deliveryMode,
+        supportsClientTTS,
+        allowServerTTSFallback
+      } = data
       console.log('Received remote audio translation request:', {
         sourceLanguage,
         targetLanguage,
         userId,
         requestId: requestId || 'none',
-        audioDataLength: audio ? audio.length : 0
+        audioDataLength: getAudioByteLength(audio),
+        deliveryMode: deliveryMode || 'text-only',
+        supportsClientTTS: supportsClientTTS !== false
       })
 
       // Validate input data
-      if (!audio || audio.length < 100) {
+      if (!audio || getAudioByteLength(audio) < 100) {
         console.warn('Invalid audio data received')
         socket.emit('error', {
           message: 'Invalid audio data',
@@ -251,9 +409,7 @@ const handleAudioTranslation = (io, socket, users) => {
       }
 
       // Find receiver's socket ID (in this case, it's the original caller)
-      const receiverSocketId = Object.keys(users).find(
-        key => users[key].userId === userId
-      )
+      const receiverSocketId = findSocketIdByUserId(users, userId)
 
       if (!receiverSocketId) {
         console.error('Receiver not found or not online:', userId)
@@ -264,12 +420,9 @@ const handleAudioTranslation = (io, socket, users) => {
         return
       }
 
-      // Convert base64 to buffer
-      let audioBuffer
-      try {
-        audioBuffer = Buffer.from(audio, 'base64')
-      } catch (err) {
-        console.error('Error decoding audio data:', err)
+      const audioBuffer = normalizeIncomingAudio(audio)
+      if (!audioBuffer || audioBuffer.length < 100) {
+        console.error('Error decoding audio data payload')
         socket.emit('error', {
           message: 'Invalid audio data format',
           requestId
@@ -277,14 +430,36 @@ const handleAudioTranslation = (io, socket, users) => {
         return
       }
 
-      // ===== OPTIMIZATION #3: Use text-only translation for remote audio =====
-      const result = await translateSpeechTextOnly(
+      const result = await runTranslationPipeline({
         audioBuffer,
         sourceLanguage,
-        targetLanguage
-      )
+        targetLanguage,
+        candidateLanguages: Array.from(
+          new Set([
+            sourceLanguageHint,
+            ...(Array.isArray(candidateLanguages) ? candidateLanguages : [])
+          ].filter(Boolean))
+        ),
+        deliveryMode,
+        supportsClientTTS:
+          receiverSupportsTargetTTS(
+            io.sockets.sockets.get(receiverSocketId),
+            targetLanguage
+          ) && supportsClientTTS !== false,
+        allowServerTTSFallback
+      })
 
-      if (result.error) {
+      if (result.error && !result.text?.original) {
+        if (isNoSpeechError(result.error)) {
+          socket.emit('translationComplete', {
+            success: true,
+            requestId,
+            timestamp: Date.now(),
+            mode: 'no-speech',
+            noSpeech: true
+          })
+          return
+        }
         console.error('Speech translation error:', result.error)
         socket.emit('error', {
           message: result.error,
@@ -295,9 +470,12 @@ const handleAudioTranslation = (io, socket, users) => {
 
       if (!result.text.original || !result.text.original.trim()) {
         console.log('No speech detected or empty transcription')
-        socket.emit('error', {
-          message: 'No speech detected',
-          requestId
+        socket.emit('translationComplete', {
+          success: true,
+          requestId,
+          timestamp: Date.now(),
+          mode: 'no-speech',
+          noSpeech: true
         })
         return
       }
@@ -305,33 +483,13 @@ const handleAudioTranslation = (io, socket, users) => {
       // ===== OPTIMIZATION #2: Send transcripts in parallel (fire and forget) =====
       console.log('[PARALLEL] Broadcasting remote audio transcripts')
 
-      // Send original transcription to sender (receiver's audio)
-      socket.emit('audioTranscript', {
-        text: result.text.original,
-        isLocal: true,
-        language: sourceLanguage,
-        requestId
-      })
-
       // Send original transcription to receiver (caller)
-      io.to(receiverSocketId).emit('audioTranscript', {
+      emitToUserSockets(io, users, userId, 'audioTranscript', {
         text: result.text.original,
         isLocal: false,
         language: sourceLanguage,
         requestId
       })
-
-      // Send translated text back to sender (so receiver can see what was sent to caller)
-      socket.emit('audioTranscript', {
-        text: result.text.translated,
-        isLocal: true,
-        isTranslated: true,
-        language: targetLanguage,
-        requestId
-      })
-
-      // ===== OPTIMIZATION #3: TEXT-ONLY MODE for remote audio =====
-      console.log('[TEXT-ONLY] Sending text payload to remote receiver')
 
       const textPayload = {
         text: {
@@ -342,25 +500,32 @@ const handleAudioTranslation = (io, socket, users) => {
         targetLanguage,
         requestId,
         timestamp: Date.now(),
-        mode: 'text-only'
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback'
       }
 
-      // Send text payload to receiver (caller - they hear the translation)
-      io.to(receiverSocketId).emit('translatedText', textPayload)
+      if (result.audio) {
+        emitToUserSockets(io, users, userId, 'translatedAudio', {
+          ...textPayload,
+          audio: result.audio.toString('base64')
+        })
+      } else {
+        emitToUserSockets(io, users, userId, 'translatedText', textPayload)
+      }
 
       // Send acknowledgment to sender
       socket.emit('translationComplete', {
         success: true,
         requestId,
         timestamp: Date.now(),
-        mode: 'text-only'
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback'
       })
 
-      console.log('[TEXT-ONLY] Remote translation completed:', {
+      console.log('[HYBRID] Remote translation completed:', {
         originalLength: result.text.original.length,
         translatedLength: result.text.translated.length,
-        mode: 'text-only',
-        serverTTSSkipped: true,
+        mode: result.audio ? 'server-tts-audio' : 'text-only-fallback',
+        serverTTSUsed: !!result.audio,
+        fallbackReason: result.audio ? undefined : result.error || null,
         requestId
       })
     } catch (error) {

@@ -42,10 +42,10 @@
   --accent-gradient: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(14, 165, 233, 0.12));
 
   /* Background Colors - Dark Mode */
-  --bg-primary: #0B1120;
-  --bg-secondary: #0F172A;
-  --bg-tertiary: #1E293B;
-  --bg-chat: radial-gradient(circle at top right, #0B1120 0%, #111827 45%, #1E293B 100%);
+  --bg-primary: #07090F;
+  --bg-secondary: #0B0E16;
+  --bg-tertiary: #141925;
+  --bg-chat: radial-gradient(circle at top right, #0A0D16 0%, #0E1320 45%, #161D2E 100%);
 
   /* Text Colors - Optimized for Dark Mode */
   --text-primary: #F1F5F9;

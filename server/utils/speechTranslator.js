@@ -2,6 +2,9 @@ const { speechToText } = require('./speechToTextModule')
 const { textToSpeech } = require('./textToSpeechModule')
 const { translateText, translateBatch } = require('./translator')
 
+const VALID_WAV_HEADER = 'RIFF'
+const PUNCTUATION_REGEX = /[.!?…。！？؟]$/u
+
 const DEFAULT_RESULT = Object.freeze({
   text: { original: '', translated: '' },
   audio: null,
@@ -21,7 +24,8 @@ const DEFAULT_RESULT = Object.freeze({
 const translateSpeechTextOnly = async (
   audioData,
   sourceLanguage,
-  targetLanguage
+  targetLanguage,
+  candidateLanguages = []
 ) => {
   if (!audioData) {
     return { ...DEFAULT_RESULT, error: 'Invalid or missing audio data' }
@@ -44,7 +48,8 @@ const translateSpeechTextOnly = async (
     // 1. Speech to text (required)
     const { text: originalText, error: sttError } = await performSpeechToText(
       audioBuffer,
-      normalizedSourceLang
+      normalizedSourceLang,
+      candidateLanguages
     )
 
     if (sttError || !originalText) {
@@ -98,9 +103,15 @@ const translateSpeechTextOnly = async (
  * @param {ArrayBuffer|Buffer|string} audioData - Raw audio data (Buffer, ArrayBuffer, or base64 string)
  * @param {string} sourceLanguage - Source language code
  * @param {string} targetLanguage - Target language code
+ * @param {string[]} candidateLanguages - Candidate source languages for auto-detect STT
  * @returns {Promise<{text: {original: string, translated: string}, audio: Buffer|null, error: string|null}>}
  */
-const translateSpeech = async (audioData, sourceLanguage, targetLanguage) => {
+const translateSpeech = async (
+  audioData,
+  sourceLanguage,
+  targetLanguage,
+  candidateLanguages = []
+) => {
   // Early validation to fail fast
   if (!audioData) {
     return { ...DEFAULT_RESULT, error: 'Invalid or missing audio data' }
@@ -130,7 +141,8 @@ const translateSpeech = async (audioData, sourceLanguage, targetLanguage) => {
     // 1. Speech to text - run only once (must complete first)
     const { text: originalText, error: sttError } = await performSpeechToText(
       audioBuffer,
-      normalizedSourceLang
+      normalizedSourceLang,
+      candidateLanguages
     )
 
     if (sttError) {
@@ -453,12 +465,12 @@ function normalizeLanguage (language) {
  * @param {string} language
  * @returns {Promise<{text: string, error: string|null}>}
  */
-async function performSpeechToText (audioBuffer, language) {
+async function performSpeechToText (audioBuffer, language, candidateLanguages = []) {
   try {
     console.log(
       `[STT] Processing audio for language: ${language}, buffer size: ${audioBuffer.length}`
     )
-    const originalText = await speechToText(audioBuffer, language)
+    const originalText = await speechToText(audioBuffer, language, 2, candidateLanguages)
 
     // Fast validation
     if (originalText === null || originalText === undefined) {
@@ -524,7 +536,11 @@ async function performTranslation (text, sourceLanguage, targetLanguage) {
 
     let translatedText
 
-    if (validSegments.length > 1 && validSegments.length <= 50) {
+    if (
+      sourceLanguage !== 'auto' &&
+      validSegments.length >= 4 &&
+      validSegments.length <= 50
+    ) {
       // Batch translation for multiple segments
       // Ensure proper punctuation for better translation quality
       const segmentsWithPunctuation = validSegments.map(segment => {

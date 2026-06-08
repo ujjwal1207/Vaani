@@ -355,6 +355,8 @@ const MessageSection = ({
                                 message={msg}
                                 onTranslationUpdate={handleMessageTranslationUpdate}
                                 preferredLanguage={preferredLanguage}
+                                isOwnMessage={isCurrentUser}
+                                isTranslated={translatedMessages.has(msg._id)}
                                 size="small"
                               />
                             </div>

@@ -5,84 +5,89 @@ const Loader = ({ message = "Loading..." }) => {
     <div
       className="fixed inset-0 flex flex-col items-center justify-center z-50"
       style={{
-        background: "linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)",
+        background:
+          "radial-gradient(circle at 30% 20%, rgba(79, 70, 229, 0.18) 0%, transparent 55%), radial-gradient(circle at 75% 80%, rgba(56, 189, 248, 0.12) 0%, transparent 55%), #07090F",
       }}
     >
-      <div className="relative">
-        {/* Outer circle */}
+      <div className="relative flex items-center justify-center">
         <div
-          className="w-20 h-20 border-4 rounded-full animate-ping opacity-75 absolute"
+          className="absolute w-24 h-24 rounded-full"
           style={{
-            borderColor: "rgba(102, 126, 234, 0.3)",
+            border: "1px solid rgba(99, 102, 241, 0.25)",
+            animation: "loaderPulse 2.2s ease-out infinite",
           }}
-        ></div>
-
-        {/* Middle circle */}
+        />
         <div
-          className="w-20 h-20 border-4 rounded-full animate-pulse absolute"
+          className="absolute w-28 h-28 rounded-full"
           style={{
-            borderColor: "rgba(102, 126, 234, 0.5)",
+            border: "1px solid rgba(99, 102, 241, 0.15)",
+            animation: "loaderPulse 2.2s ease-out 0.4s infinite",
           }}
-        ></div>
+        />
 
-        {/* Inner circle with logo */}
-        <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-xl relative z-10 animate-bounce">
+        <div
+          className="w-20 h-20 rounded-2xl flex items-center justify-center relative z-10"
+          style={{
+            background:
+              "linear-gradient(135deg, rgba(79, 70, 229, 0.25) 0%, rgba(56, 189, 248, 0.18) 100%)",
+            border: "1px solid rgba(129, 140, 248, 0.45)",
+            backdropFilter: "blur(18px)",
+          }}
+        >
           <span
-            className="text-3xl font-bold"
-            style={{
-              background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-              WebkitBackgroundClip: "text",
-              backgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-            }}
+            className="text-3xl font-bold tracking-tight"
+            style={{ color: "#E0E7FF", letterSpacing: "-0.04em" }}
           >
             V
           </span>
         </div>
       </div>
 
-      {/* Loading text */}
-      <div
-        className="mt-8 bg-white px-6 py-3 rounded-full shadow-lg"
+      <p
+        className="mt-10 text-sm font-medium tracking-wide"
         style={{
-          backdropFilter: "blur(10px)",
-          border: "1px solid rgba(102, 126, 234, 0.1)",
+          color: "rgba(203, 213, 245, 0.85)",
+          letterSpacing: "0.02em",
         }}
       >
-        <p
-          className="font-medium"
+        {message}
+      </p>
+
+      <div className="flex mt-4 space-x-1.5">
+        <span
+          className="w-1.5 h-1.5 rounded-full"
           style={{
-            background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-            WebkitBackgroundClip: "text",
-            backgroundClip: "text",
-            WebkitTextFillColor: "transparent",
+            background: "rgba(129, 140, 248, 0.9)",
+            animation: "loaderDot 1.4s ease-in-out infinite",
           }}
-        >
-          {message}
-        </p>
+        />
+        <span
+          className="w-1.5 h-1.5 rounded-full"
+          style={{
+            background: "rgba(129, 140, 248, 0.9)",
+            animation: "loaderDot 1.4s ease-in-out 0.2s infinite",
+          }}
+        />
+        <span
+          className="w-1.5 h-1.5 rounded-full"
+          style={{
+            background: "rgba(129, 140, 248, 0.9)",
+            animation: "loaderDot 1.4s ease-in-out 0.4s infinite",
+          }}
+        />
       </div>
 
-      {/* Animated dots */}
-      <div className="flex mt-4 space-x-2">
-        <div
-          className="w-3 h-3 rounded-full animate-bounce"
-          style={{
-            background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-          }}
-        ></div>
-        <div
-          className="w-3 h-3 rounded-full animate-bounce delay-100"
-          style={{
-            background: "linear-gradient(135deg, #764ba2 0%, #667eea 100%)",
-          }}
-        ></div>
-        <div
-          className="w-3 h-3 rounded-full animate-bounce delay-200"
-          style={{
-            background: "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)",
-          }}
-        ></div>
-      </div>
+      <style>{`
+        @keyframes loaderPulse {
+          0% { transform: scale(0.85); opacity: 0.9; }
+          70% { transform: scale(1.4); opacity: 0; }
+          100% { transform: scale(1.4); opacity: 0; }
+        }
+        @keyframes loaderDot {
+          0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+          40% { opacity: 1; transform: translateY(-4px); }
+        }
+      `}</style>
     </div>
   );
 };
