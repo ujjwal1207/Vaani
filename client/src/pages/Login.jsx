@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import axios from "axios";
+import React, { useState } from "react";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import Loader from "../components/Loader";
 import AuthHero from "../components/AuthHero";
-
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
+import GoogleSignInButton from "../components/GoogleSignInButton";
+import { useAuth } from "../contexts/AuthContext";
 
 const Login = () => {
   const [formData, setFormData] = useState({
@@ -15,11 +14,16 @@ const Login = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (token) navigate("/dashboard");
-  }, [navigate]);
+  // Authenticating through the context rather than calling axios directly is
+  // the whole fix: the old code wrote the token to localStorage and navigated,
+  // leaving AuthContext still reporting "not authenticated" with a null user.
+  const { login, loginWithGoogle } = useAuth();
+
+  // PublicRoute already bounces authenticated users away from /login, so
+  // there's no token check here — it used to race the context's own restore.
+  const redirectTo = location.state?.from?.pathname || "/dashboard";
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -36,14 +40,26 @@ const Login = () => {
     }
 
     setLoading(true);
-    try {
-      const res = await axios.post(`${API_URL}/api/auth/login`, formData);
-      localStorage.setItem("token", res.data.token);
-      navigate("/dashboard");
-    } catch (err) {
-      setError(err.response?.data?.error || "Login failed. Please try again.");
-    } finally {
-      setLoading(false);
+    const result = await login(formData.mobileNumber, formData.password);
+    setLoading(false);
+
+    if (result.success) {
+      navigate(redirectTo, { replace: true });
+    } else {
+      setError(result.error || "Login failed. Please try again.");
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    setError("");
+    setLoading(true);
+    const result = await loginWithGoogle(credential);
+    setLoading(false);
+
+    if (result.success) {
+      navigate(redirectTo, { replace: true });
+    } else {
+      setError(result.error || "Google Sign-In failed. Please try again.");
     }
   };
 
@@ -157,6 +173,12 @@ const Login = () => {
                 )}
               </button>
             </form>
+
+            <GoogleSignInButton
+              onCredential={handleGoogleCredential}
+              text="signin_with"
+              disabled={loading}
+            />
 
             <p className="auth-link">
               New to Vaani? <Link to="/register">Create an account</Link>

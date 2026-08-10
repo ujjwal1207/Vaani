@@ -77,15 +77,14 @@ const TEXT_ONLY_OPTIONS = [
   { value: 'fa', label: 'Persian', nativeName: 'فارسی' },
 ];
 
-export const TEXT_LANGUAGE_OPTIONS = [...VOICE_LANGUAGE_OPTIONS, ...TEXT_ONLY_OPTIONS]
+const TEXT_LANGUAGE_OPTIONS = [...VOICE_LANGUAGE_OPTIONS, ...TEXT_ONLY_OPTIONS]
   .slice()
   .sort((a, b) => a.label.localeCompare(b.label));
 
-export const VOICE_LANGUAGE_CODES = new Set(VOICE_LANGUAGE_OPTIONS.map((o) => o.value));
-export const TEXT_LANGUAGE_CODES = new Set(TEXT_LANGUAGE_OPTIONS.map((o) => o.value));
+const VOICE_LANGUAGE_CODES = new Set(VOICE_LANGUAGE_OPTIONS.map((o) => o.value));
+const TEXT_LANGUAGE_CODES = new Set(TEXT_LANGUAGE_OPTIONS.map((o) => o.value));
 
-// Back-compat: existing callers import these names
-export const SUPPORTED_LANGUAGE_CODES = TEXT_LANGUAGE_CODES;
+// The full set of options the language pickers render.
 export const FALLBACK_LANGUAGE_OPTIONS = TEXT_LANGUAGE_OPTIONS;
 
 export const isVoiceSupported = (language) => {

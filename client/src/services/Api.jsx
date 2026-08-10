@@ -1,7 +1,7 @@
 // src/services/api.js
 import axios from 'axios';
+import { API_URL, TOKEN_STORAGE_KEY } from '../config';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:2000';
 const RETRY_DELAY = 1000; // Delay between retries in ms
 const MAX_RETRIES = 3; // Maximum number of retries
 
@@ -110,9 +110,10 @@ setInterval(() => {
 // Add request interceptor to add auth token to requests
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
     if (token) {
       config.headers['x-auth-token'] = token;
+      config.headers['Authorization'] = `Bearer ${token}`;
     }
     
     // Add client timestamp to help debug time-related issues
@@ -150,8 +151,8 @@ api.interceptors.response.use(
     // Handle authentication errors
     if (error.response && error.response.status === 401) {
       // Token expired or invalid
-      localStorage.removeItem('token');
-      
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+
       // Only redirect if not already on login page
       if (!window.location.pathname.includes('/login')) {
         emitNetworkEvent('auth-failed', {});
@@ -169,46 +170,19 @@ api.interceptors.response.use(
   }
 );
 
-// Auth API
-export const authApi = {
-  login: (credentials) => api.post('/api/auth/login', credentials),
-  register: (userData) => api.post('/api/auth/register', userData),
-  getMe: () => api.get('/api/auth/me'),
-  getUsers: () => api.get('/api/auth/users')
-};
-
 // Chat API
+//
+// `authApi`, `translatorApi` and `friendsApi` used to live here and were never
+// imported by anything. They had also silently drifted out of sync with the
+// server: translatorApi pointed at /api/translator/translate (an Azure route
+// that no longer exists — text translation is POST /api/chat/translate now),
+// and every friendsApi path was wrong (/search, /request, /accept, /decline,
+// DELETE /:userId versus the server's /add, /accept/:requestId,
+// /reject/:requestId, /remove/:friendId). Deleted rather than repaired: a
+// wrong client for endpoints nobody calls is a trap for the next person.
 export const chatApi = {
-  getChatHistory: (userId, roomId) => {
-    let url = '/api/chat/history';
-    if (userId) url += `?userId=${userId}`;
-    else if (roomId) url += `?roomId=${roomId}`;
-    return api.get(url);
-  },
-  sendMessage: (messageData) => api.post('/api/chat/message', messageData),
-  getRooms: () => api.get('/api/chat/rooms'),
-  createRoom: (roomData) => api.post('/api/chat/room', roomData),
   deleteConversation: (type, id) => api.delete('/api/chat/conversation', { data: { type, id } })
 };
-
-// Translator API
-export const translatorApi = {
-  translate: (text, targetLanguage) => 
-    api.post('/api/translator/translate', { text, targetLanguage })
-};
-
-// Friends API
-export const friendsApi = {
-  getFriends: () => api.get('/api/friends'),
-  searchUsers: (query) => api.get(`/api/friends/search?q=${encodeURIComponent(query)}`),
-  sendFriendRequest: (userId) => api.post('/api/friends/request', { userId }),
-  acceptFriendRequest: (userId) => api.post('/api/friends/accept', { userId }),
-  declineFriendRequest: (userId) => api.post('/api/friends/decline', { userId }),
-  removeFriend: (userId) => api.delete(`/api/friends/${userId}`)
-};
-
-// Export service state for components that need to check availability
-export const getServiceState = () => ({ ...serviceState });
 
 export default api;
 

@@ -5,6 +5,7 @@ import {
   convertToInt16,
   createWavBuffer
 } from '../utils/audioProcessing'
+import { normalizeVoiceLanguageCode } from '../constants/supportedLanguages'
 import AudioMixer from '../services/AudioMixer'
 
 /**
@@ -64,6 +65,14 @@ const useAudioProcessing = (
   const pendingOriginalTextRef = useRef('')
   const pendingTranslatedTextRef = useRef('')
   const pendingTargetLanguageRef = useRef((currentLanguage || 'en').split('-')[0])
+  // Mirror of `currentLanguage` for the socket handlers below. They live in an
+  // effect keyed on [socket], so a directly-captured `currentLanguage` is
+  // frozen at whatever it was when the socket last changed — changing language
+  // mid-call then picked TTS voices for the OLD language.
+  const currentLanguageRef = useRef(currentLanguage)
+  useEffect(() => {
+    currentLanguageRef.current = currentLanguage
+  }, [currentLanguage])
   const transcriptFlushTimerRef = useRef(null)
   const translationFlushTimerRef = useRef(null)
   const pendingTranslationStartedAtRef = useRef(0)
@@ -351,7 +360,7 @@ const useAudioProcessing = (
     if (translatedTextValue) {
       const targetLanguage = (
         pendingTargetLanguageRef.current ||
-        currentLanguage ||
+        currentLanguageRef.current ||
         'en'
       )
         .toLowerCase()
@@ -669,8 +678,12 @@ const useAudioProcessing = (
   // a restart would be silently lost.
   const targetForStream = callParticipant || selectedUser
   const streamTargetUserId = targetForStream?.id || null
-  const streamTargetLanguage = targetForStream?.preferredLanguage || 'en'
-  const streamSpeakerLanguage = (currentLanguage || 'en').split('-')[0]
+  // Both ends of a call must be voice-capable languages. `preferredLanguage`
+  // can be a text-only code (Bhojpuri, Assamese, …) picked for chat, and
+  // Google has no TTS voice for those — synthesis retries then fails, adding
+  // ~20s of dead air. normalizeVoiceLanguageCode falls back to 'en'.
+  const streamTargetLanguage = normalizeVoiceLanguageCode(targetForStream?.preferredLanguage)
+  const streamSpeakerLanguage = normalizeVoiceLanguageCode(currentLanguage)
 
   useEffect(() => {
     if (!USE_STREAMING_STT) return
@@ -770,7 +783,7 @@ const useAudioProcessing = (
 
     return () => {
       streamingActiveRef.current = false
-      try { socket.emit('streamEnd') } catch (_) { /* ignore */ }
+      try { socket.emit('streamEnd') } catch { /* ignore */ }
       socket.off('streamStarted', onStarted)
       socket.off('streamInterim', onInterim)
       socket.off('streamInterimTranslated', onInterimTranslated)
@@ -974,6 +987,13 @@ const useAudioProcessing = (
           await setupAudioWorklet(myToken)
           return
         } catch (err) {
+          // A teardown while we awaited addModule CLOSES this generation's
+          // AudioContext, which makes addModule reject — that is not a real
+          // worklet failure. Falling back here attached a ScriptProcessor to
+          // the NEXT generation's context, alongside its worklet: two capture
+          // paths sent every frame twice and Google transcribed each word
+          // twice ("repeating every word").
+          if (myToken !== captureSetupTokenRef.current) return
           console.warn(
             '[Audio] AudioWorklet setup failed, falling back to ScriptProcessor:',
             err?.message || err
@@ -981,7 +1001,8 @@ const useAudioProcessing = (
         }
       }
 
-      setupScriptProcessor()
+      if (myToken !== captureSetupTokenRef.current) return
+      setupScriptProcessor(myToken)
     } catch (error) {
       console.error('Audio processing setup failed:', error)
     }
@@ -1000,6 +1021,10 @@ const useAudioProcessing = (
       // ---- Full-duplex path: NLMS echo canceller ----
       await ctx.audioWorklet.addModule('/aec-processor.js')
       if (isStale()) return
+      // A capture path already attached while we awaited (e.g. the
+      // ScriptProcessor fallback of an earlier attempt) — never stack a
+      // second one, that double-sends every frame.
+      if (processorNodeRef.current) return
       const aecNode = new AudioWorkletNode(ctx, 'aec-processor', {
         numberOfInputs: 2, // [0]=near (mic), [1]=far (TTS reference)
         numberOfOutputs: 1,
@@ -1031,6 +1056,8 @@ const useAudioProcessing = (
     // ---- Default half-duplex path: plain PCM capture ----
     await ctx.audioWorklet.addModule('/pcm-capture-processor.js')
     if (isStale()) return
+    // Same duplicate-path guard as the AEC branch above.
+    if (processorNodeRef.current) return
     const workletNode = new AudioWorkletNode(ctx, 'pcm-capture-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -1085,20 +1112,24 @@ const useAudioProcessing = (
     }
   }
 
-  // Legacy fallback: ScriptProcessorNode (deprecated but widely supported)
-  const setupScriptProcessor = () => {
-    processorNodeRef.current = audioContextRef.current.createScriptProcessor(
-      8192,
-      1,
-      1
-    )
+  // Legacy fallback: ScriptProcessorNode (deprecated but widely supported).
+  // `token` is the capture generation of the caller — a stale generation, a
+  // torn-down context, or an already-attached processor all mean "do not
+  // attach": a second capture path double-sends every audio frame.
+  const setupScriptProcessor = token => {
+    if (token !== captureSetupTokenRef.current) return
+    if (processorNodeRef.current) return
+    if (!audioContextRef.current || !sourceNodeRef.current) return
+
+    const spNode = audioContextRef.current.createScriptProcessor(8192, 1, 1)
     const handleFrame = makeFrameHandler()
-    processorNodeRef.current.onaudioprocess = e => {
+    spNode.onaudioprocess = e => {
       const inputData = e.inputBuffer.getChannelData(0)
       handleFrame(inputData)
     }
-    sourceNodeRef.current.connect(processorNodeRef.current)
-    processorNodeRef.current.connect(audioContextRef.current.destination)
+    sourceNodeRef.current.connect(spNode)
+    spNode.connect(audioContextRef.current.destination)
+    processorNodeRef.current = spNode
     console.log('[Audio] Using ScriptProcessor capture (fallback)')
   }
 
@@ -1335,21 +1366,34 @@ const useAudioProcessing = (
         } else if (processorNodeRef.current.onaudioprocess) {
           processorNodeRef.current.onaudioprocess = null
         }
-      } catch (_) { /* ignore */ }
-      try { processorNodeRef.current.disconnect() } catch (_) { /* ignore */ }
+      } catch { /* ignore */ }
+      try { processorNodeRef.current.disconnect() } catch { /* ignore */ }
       processorNodeRef.current = null
     }
     if (sourceNodeRef.current) {
-      try { sourceNodeRef.current.disconnect() } catch (_) { /* ignore */ }
+      try { sourceNodeRef.current.disconnect() } catch { /* ignore */ }
       sourceNodeRef.current = null
     }
     if (aecRefInputRef.current) {
-      try { aecRefInputRef.current.disconnect() } catch (_) { /* ignore */ }
+      try { aecRefInputRef.current.disconnect() } catch { /* ignore */ }
       aecRefInputRef.current = null
     }
     // processorNodeRef already pointed at the AEC node (stopped/disconnected
     // above); just drop the extra reference.
     aecNodeRef.current = null
+
+    // Close the AudioContext too. The audio-graph effect depends on
+    // `currentLanguage`, and the header language picker is reachable during a
+    // call, so every mid-call language change re-ran setup and created another
+    // context. Chrome caps a page at ~6 concurrent AudioContexts — past that
+    // mic capture silently stops and captions die with no error.
+    if (audioContextRef.current) {
+      const ctx = audioContextRef.current
+      audioContextRef.current = null
+      try {
+        if (ctx.state !== 'closed') ctx.close().catch(() => {})
+      } catch { /* ignore */ }
+    }
   }
 
   const cleanupRemoteAudioProcessing = () => {
@@ -1537,7 +1581,7 @@ const useAudioProcessing = (
         utterance.timeoutId = setTimeout(() => {
           if (isSpeakingRef.current && currentUtteranceRef.current === utterance) {
             console.warn('[TTS] Watchdog fired — utterance never completed; releasing mic gate')
-            try { synth.cancel() } catch (_) { /* ignore */ }
+            try { synth.cancel() } catch { /* ignore */ }
             isSpeakingRef.current = false
             currentUtteranceRef.current = null
             setTimeout(processTTSQueue, 100)
@@ -1579,7 +1623,7 @@ const useAudioProcessing = (
     const handleTranslatedText = async data => {
       if (!data) return
 
-      const { text, sourceLanguage, targetLanguage, requestId, mode } = data
+      const { text, targetLanguage, requestId, mode } = data
       const sequence = extractSequenceNumber(requestId)
 
       if (sequence && sequence < lastTranslatedSequenceRef.current) {
@@ -1593,7 +1637,7 @@ const useAudioProcessing = (
       }
 
       pendingTargetLanguageRef.current = String(
-        targetLanguage || currentLanguage || 'en'
+        targetLanguage || currentLanguageRef.current || 'en'
       )
         .toLowerCase()
         .split('-')[0]
@@ -1684,17 +1728,12 @@ const useAudioProcessing = (
       }
     }
 
-    // Choose a single event to listen to based on your backend implementation
-    // Option 1: If you want to use a single event for all translations:
+    // One event carries every translation; the server never emitted the
+    // separate localAudioTranslated / remoteAudioTranslated pair.
     socket.on('translatedAudio', handleTranslatedAudio)
 
-    // OR Option 2: If you need separate events for local and remote
-    // socket.on('localAudioTranslated', handleTranslatedAudio);
-    // socket.on('remoteAudioTranslated', handleTranslatedAudio);
-    // Don't enable both options at once - that was causing duplicates
-
     // Handle transcript updates
-    socket.on('audioTranscript', ({ text, isLocal, requestId }) => {
+    const handleAudioTranscript = ({ text, isLocal, requestId }) => {
       console.log(`Received transcript update, isLocal: ${isLocal}`, { text })
       if (!isLocal) {
         const sequence = extractSequenceNumber(requestId)
@@ -1714,35 +1753,25 @@ const useAudioProcessing = (
         const flushNow = shouldFlushNow(text)
         scheduleTranscriptFlush(flushNow)
       }
-    })
+    }
+    socket.on('audioTranscript', handleAudioTranscript)
 
     // Handle participant info updates
-    socket.on('callParticipantInfo', data => {
+    const handleCallParticipantInfo = data => {
       if (data.participantInfo) {
         console.log('Received call participant info:', data.participantInfo)
         setCallParticipant(data.participantInfo)
       }
-    })
+    }
+    socket.on('callParticipantInfo', handleCallParticipantInfo)
 
     // Add listeners for debugging
-    socket.on('error', error => {
+    const handleSocketError = error => {
       console.error('Socket error:', error)
-    })
+    }
+    socket.on('error', handleSocketError)
 
     return () => {
-      // Cancel any ongoing speech synthesis and clear queue
-      if (window.speechSynthesis) {
-        if (isSpeakingRef.current || currentUtteranceRef.current) {
-          window.speechSynthesis.cancel()
-          console.log('[TTS] Cancelled ongoing speech on cleanup')
-        }
-        ttsQueueRef.current = []
-        isSpeakingRef.current = false
-        currentUtteranceRef.current = null
-      }
-
-      ttsProcessorRef.current = null
-
       if (transcriptFlushTimerRef.current) {
         clearTimeout(transcriptFlushTimerRef.current)
         transcriptFlushTimerRef.current = null
@@ -1753,14 +1782,33 @@ const useAudioProcessing = (
         translationFlushTimerRef.current = null
       }
 
+      // Flush the trailing caption BEFORE tearing down the TTS queue.
+      // flushTranslationChunk pushes onto ttsQueueRef, so running it after the
+      // queue was emptied left an orphaned item in a ref that outlives the
+      // call — the next call would open by speaking the previous call's last
+      // sentence.
       flushRemoteTranscript()
       flushTranslationChunk(true)
 
+      // Cancel any ongoing speech synthesis and clear queue
+      if (window.speechSynthesis) {
+        if (isSpeakingRef.current || currentUtteranceRef.current) {
+          window.speechSynthesis.cancel()
+          console.log('[TTS] Cancelled ongoing speech on cleanup')
+        }
+        isSpeakingRef.current = false
+        currentUtteranceRef.current = null
+      }
+      ttsQueueRef.current = []
+      ttsProcessorRef.current = null
+
       socket.off('translatedText', handleTranslatedText) // New text-only mode
       socket.off('translatedAudio', handleTranslatedAudio) // Legacy audio mode
-      socket.off('audioTranscript')
-      socket.off('callParticipantInfo')
-      socket.off('error')
+      // Named handlers: the bare socket.off('event') form removes EVERY
+      // listener for that event, including other subscribers'.
+      socket.off('audioTranscript', handleAudioTranscript)
+      socket.off('callParticipantInfo', handleCallParticipantInfo)
+      socket.off('error', handleSocketError)
     }
   }, [socket])
 

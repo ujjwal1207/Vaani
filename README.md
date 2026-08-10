@@ -3,7 +3,7 @@ Vaani - Real-Time Communication and Translation Platform
 📖 Overview
 Vaani is a full-stack web application designed to break down language barriers and enhance accessibility in real-time communication. It provides seamless video and audio calling with live voice-to-voice translation, transcription, and text chat functionalities.
 
-The platform is built with a modern tech stack, leveraging WebRTC for peer-to-peer communication and Microsoft Azure AI Services for powerful speech and translation capabilities. It's an ideal solution for connecting users who speak different languages or for providing assistive communication tools for individuals with hearing or speech impairments.
+The platform is built with a modern tech stack, leveraging WebRTC for peer-to-peer communication and Google Cloud AI for powerful speech and translation capabilities. It's an ideal solution for connecting users who speak different languages or for providing assistive communication tools for individuals with hearing or speech impairments.
 
 ✨ Key Features
 Real-Time Voice Translation: Speak in your native language and have the other person hear it in theirs, almost instantly.
@@ -39,25 +39,31 @@ Core: Node.js, Express.js
 
 Database: MongoDB with Mongoose
 
-Authentication: JSON Web Tokens (JWT), Bcrypt.js
+Authentication: JSON Web Tokens (JWT), Bcrypt.js, Google Sign-In (Google Identity Services)
 
 Real-time: Socket.IO
 
-Cloud Services:
+Cloud Services (all Google Cloud):
 
-Microsoft Azure Cognitive Services for Speech: For Speech-to-Text and Text-to-Speech [cite: ujjwal1207/vani/Vani-2cc9385397b4d0adfe9b12c9864804579d0f4fda/server/utils/speechToTextModule.js, ujjwal1207/vani/Vani-2cc9385397b4d0adfe9b12c9864804579d0f4fda/server/utils/textToSpeechModule.js].
+Cloud Speech-to-Text: transcription and live captions (server/utils/speechToTextModule.js, server/socket/streamingAudioHandler.js).
 
-Microsoft Azure Translator: For text translation [cite: ujjwal1207/vani/Vani-2cc9385397b4d0adfe9b12c9864804579d0f4fda/server/utils/translator.js].
+Cloud Text-to-Speech: spoken translation playback (server/utils/textToSpeechModule.js).
+
+Cloud Translation: text and message translation (server/utils/translator.js).
+
+Credentials for all three resolve through server/config/googleCloud.js.
 
 🚀 Getting Started
 Prerequisites
-Node.js (v18 or later recommended)
+Node.js (v20 recommended — see server/package.json engines)
 
 npm or yarn
 
 MongoDB (a local instance or a MongoDB Atlas cluster)
 
-A Microsoft Azure account with active subscriptions for Speech and Translator services.
+A Google Cloud project with a service account, and these APIs enabled: Cloud Translation, Cloud Speech-to-Text, Cloud Text-to-Speech.
+
+Optionally, a Google OAuth 2.0 Web client id if you want Google Sign-In.
 
 Installation & Setup
 Clone the repository:
@@ -79,43 +85,54 @@ cd ../client
 npm install
 cp .env.example .env
 
-Update the VITE_API_BASE_URL in the .env file to point to your backend server's address.
+Update VITE_API_URL in the .env file to point to your backend server's address.
 
 Environment Variables
 You will need to create a .env file in both the client and server directories.
 
+Both directories ship a .env.example listing every variable the code actually
+reads — copy those and fill in the blanks. The essentials:
+
 server/.env
-# Azure Translator Configuration
-AZURE_TRANSLATOR_KEY=your_azure_translator_key_here
-AZURE_TRANSLATOR_REGION=your_azure_translator_region_here
-AZURE_TRANSLATOR_ENDPOINT=[https://api.cognitive.microsofttranslator.com/](https://api.cognitive.microsofttranslator.com/)
-
-# Microsoft Azure Speech to Text Configuration
-AZURE_SPEECH_KEY=your_azure_speech_key_here
-AZURE_SPEECH_REGION=your_azure_speech_region_here
-AZURE_SPEECH_ENDPOINT=https://your_azure_speech_endpoint_here
-
 # Server Configuration
 NODE_ENV=development
 PORT=2000
 JWT_SECRET=your_super_secret_jwt_key
-JWT_EXPIRY=86400000
 
 # MongoDB Connection
 MONGO_URI=mongodb://localhost:27017/vani
 
+# Google Cloud AI — REQUIRED for translation, speech-to-text and
+# text-to-speech. Pick one:
+#   A) absolute path to a service-account key file
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account-key.json
+#   B) the key file's JSON inline (takes priority when both are set)
+# GOOGLE_CLOUD_CREDENTIALS_JSON={"type":"service_account","project_id":"..."}
+
+# Google Sign-In (optional — the button is hidden when unset).
+# OAuth 2.0 "Web application" client id from the Google Cloud console, with
+# http://localhost:5173 listed under "Authorized JavaScript origins".
+# No redirect URI is needed: this uses the Identity Services ID-token flow.
+GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
+
 # CORS Configuration
-ALLOWED_ORIGINS=http://localhost:5173
+# Deployed frontend origins only, comma-separated. Leave empty for local dev —
+# localhost:5173/5174 and the 127.0.0.1 equivalents are always allowed.
+ALLOWED_ORIGINS=
 
 # Socket.IO Configuration
 SOCKET_PING_TIMEOUT=30000
 SOCKET_PING_INTERVAL=25000
 
-# Logging Configuration
-LOG_LEVEL=info
+# Presence: how long a heartbeat stays trustworthy before a user reads as
+# offline. Must stay well above the 60s socket heartbeat.
+PRESENCE_STALE_MS=180000
 
 client/.env
-VITE_API_BASE_URL=http://localhost:2000
+VITE_API_URL=http://localhost:2000
+
+# Must be the SAME client id as GOOGLE_CLIENT_ID above.
+VITE_GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
 
 Running the Application
 Start the backend server:
@@ -133,10 +150,20 @@ npm run dev
 The React application will start, and you can access it in your browser at http://localhost:5173.
 
 🌐 Deployment
-The repository contains configuration files for easy deployment:
+There are no checked-in deployment configs — the backend's start command
+(`node app.js`) and Node version come from server/package.json, and most hosts
+detect a Vite build automatically.
 
-Backend (Render): The server/render.yaml file is configured for deploying the Node.js backend on Render.
+Whatever you deploy to, set the environment variables in that service's
+dashboard. Two are easy to miss:
 
-Frontend (Vercel): The client/vercel.json file is set up for deploying the React frontend on Vercel.
+- ALLOWED_ORIGINS (server) must list your deployed frontend origin(s),
+  comma-separated. There is no hardcoded fallback, so leaving it unset in
+  production blocks every browser request.
+- VITE_API_URL (client) must point at the deployed backend, otherwise the app
+  falls back to http://localhost:2000.
 
-Remember to set the environment variables in your respective deployment service's dashboard to match your production setup.
+If you deploy the frontend to a static host, add a SPA fallback so a refresh on
+/dashboard doesn't 404. On Vercel that's a client/vercel.json containing:
+
+{ "rewrites": [{ "source": "/(.*)", "destination": "/" }] }

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { LanguagePreferences } from "./LanguagePreferences";
 import { useTranslation } from "../contexts/TranslationContext";
+import { useAuth } from "../contexts/AuthContext";
 
 // Dark mode hook
 const useDarkMode = () => {
@@ -40,10 +41,15 @@ const Header = ({ user, toggleSidebar, handleLanguageChange }) => {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [isDarkMode, setIsDarkMode] = useDarkMode();
   const menuRef = useRef(null);
+  const { logout: endSession } = useAuth();
 
   const logout = () => {
-    localStorage.removeItem("token");
-    navigate("/login");
+    // Goes through AuthContext so the socket is closed and the context state
+    // is reset. Just clearing localStorage left the socket connected — the
+    // server still saw a live connection and kept broadcasting the user as
+    // online to all their contacts.
+    endSession();
+    navigate("/login", { replace: true });
   };
 
   // Close menu when clicking outside

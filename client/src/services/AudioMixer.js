@@ -94,7 +94,7 @@ class AudioMixer {
         // Check if it's a valid base64 string
         try {
           atob(audioData.slice(0, 10)); // Just test a small portion
-        } catch (e) {
+        } catch {
           console.error('AudioMixer: Audio data is not a valid base64 string');
           return Promise.reject(new Error('Invalid audio data: not a valid base64 string'));
         }
@@ -166,7 +166,7 @@ class AudioMixer {
           // Try to decode a small portion first to validate it's proper base64
           try {
             atob(audioData.substring(0, 10));
-          } catch (e) {
+          } catch {
             console.error('AudioMixer: Invalid base64 encoding detected');
             throw new Error('Invalid base64 encoding');
           }
@@ -206,7 +206,7 @@ class AudioMixer {
             console.warn('AudioMixer: Invalid WAV header detected, attempting to fix');
             // The data might be raw PCM without a header, or the header might be corrupted
             // Let's try to create a proper WAV header
-            const sampleRate = 16000; // Azure TTS uses 16kHz
+            const sampleRate = 16000; // Google Cloud TTS returns 16kHz WAV
             const numChannels = 1;    // Mono
             const bitsPerSample = 16;  // 16-bit
             

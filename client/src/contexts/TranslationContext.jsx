@@ -4,8 +4,7 @@ import {
   FALLBACK_LANGUAGE_OPTIONS,
   normalizeSupportedLanguageCode
 } from '../constants/supportedLanguages';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001';
+import { API_URL } from '../config';
 
 // Create the context
 export const TranslationContext = createContext();
@@ -18,20 +17,42 @@ const AVAILABLE_LANGUAGES = FALLBACK_LANGUAGE_OPTIONS.map(({ value, label }) => 
   label
 }));
 
-// UI translations for common text
+// UI translations for common text.
+//
+// `t()` falls back to the raw key when a string is missing, so anything absent
+// here renders to the user as e.g. "welcomeToVaani" or "minutesAgo". Fifteen
+// keys used across MessageSection, ContactList and Header were missing and
+// were showing up verbatim in the UI — keep this in sync when adding a t() call.
 const UI_TRANSLATIONS = {
   en: {
     welcome: 'Welcome',
+    welcomeToVaani: 'Welcome to Vaani',
     chat: 'Chat',
     send: 'Send',
+    sendMessage: 'Send message',
     typeMessage: 'Type a message...',
+    noMessagesYet: 'No messages yet',
+    attachFile: 'Attach file',
+    search: 'Search',
+    language: 'Language',
+    you: 'You',
+    unknown: 'Unknown',
+    isTyping: 'is typing…',
     online: 'Online',
     offline: 'Offline',
     contacts: 'Contacts',
+    selectAContact: 'Select a contact to get started',
+    selectContactHint: 'Choose a conversation from the sidebar to start chatting.',
     groups: 'Groups',
     groupChat: 'Group Chat',
     logout: 'Logout',
     loading: 'Loading...',
+    // Relative timestamps — rendered as "<n> minutesAgo", so these read as
+    // suffixes rather than full sentences.
+    justNow: 'just now',
+    minutesAgo: 'min ago',
+    hoursAgo: 'hr ago',
+    daysAgo: 'days ago',
     answer: 'Answer',
     decline: 'Decline',
     mute: 'Mute',
@@ -123,7 +144,7 @@ export const TranslationProvider = ({ children }) => {
       const response = await axios.post(`${API_URL}/api/chat/translate`, {
         text,
         targetLang,
-        sourceLang: 'auto' // Let Azure auto-detect the source language
+        sourceLang: 'auto' // Let Google Cloud Translation detect the source language
       });
 
       const translation = response.data.translation;

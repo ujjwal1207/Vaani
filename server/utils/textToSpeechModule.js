@@ -1,27 +1,11 @@
 const textToSpeechLib = require('@google-cloud/text-to-speech')
+const { getClientOptions } = require('../config/googleCloud')
 
-// ---------------------------------------------------------------------------
-// Google Cloud Text-to-Speech client
-// ---------------------------------------------------------------------------
-// Credential strategies (same as speechToTextModule):
-//  1. GOOGLE_APPLICATION_CREDENTIALS  – path to a JSON service-account key file
-//  2. GOOGLE_CLOUD_CREDENTIALS_JSON   – raw JSON content of the key file
-// ---------------------------------------------------------------------------
-const buildClientOptions = () => {
-  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
-  if (jsonCreds) {
-    try {
-      return { credentials: JSON.parse(jsonCreds) }
-    } catch (err) {
-      console.error('[TTS] Failed to parse GOOGLE_CLOUD_CREDENTIALS_JSON:', err.message)
-    }
-  }
-  return {}
-}
-
+// Credential resolution is shared with the Translate, STT and streaming-STT
+// clients — see server/config/googleCloud.js.
 let ttsClient
 try {
-  ttsClient = new textToSpeechLib.TextToSpeechClient(buildClientOptions())
+  ttsClient = new textToSpeechLib.TextToSpeechClient(getClientOptions('[TTS]'))
   console.log('[TTS] Google Cloud Text-to-Speech client initialized')
 } catch (err) {
   console.error('[TTS] Failed to initialize Google Cloud TTS client:', err.message)
@@ -144,34 +128,6 @@ const buildWavBuffer = pcmBuffer => {
 }
 
 // ---------------------------------------------------------------------------
-// Connection / smoke test
-// ---------------------------------------------------------------------------
-/**
- * Verifies that the Google Cloud TTS credentials are working by synthesising
- * a very short test phrase.  Returns true on success, false on failure.
- */
-const testSpeechConnection = async () => {
-  if (!ttsClient) return false
-  try {
-    const [response] = await ttsClient.synthesizeSpeech({
-      input: { text: 'test' },
-      voice: { languageCode: 'en-IN', ssmlGender: 'FEMALE' },
-      audioConfig: {
-        audioEncoding: 'LINEAR16',
-        sampleRateHertz: WAV_SAMPLE_RATE
-      }
-    })
-    return !!(response && response.audioContent && response.audioContent.length > 0)
-  } catch (error) {
-    console.error('[TTS] Connection test failed:', error.message)
-    return false
-  }
-}
-
-// Alias kept for backward compatibility (previously testAzureSpeechConnection)
-const testAzureSpeechConnection = testSpeechConnection
-
-// ---------------------------------------------------------------------------
 // Core textToSpeech function
 // ---------------------------------------------------------------------------
 /**
@@ -268,8 +224,4 @@ const textToSpeech = async (text, targetLanguage, maxRetries = 2) => {
   throw lastError || new Error('Text-to-speech failed after all attempts')
 }
 
-module.exports = {
-  textToSpeech,
-  testSpeechConnection,
-  testAzureSpeechConnection // backward-compat alias
-}
+module.exports = { textToSpeech }

@@ -52,84 +52,6 @@ const getChatHistory = async (req, res) => {
   }
 };
 
-// Save a new message
-const saveMessage = async (req, res) => {
-  try {
-    const { receiverId, content, roomId } = req.body;
-    
-    if (!content) {
-      return res.status(400).json({ error: 'Message content is required' });
-    }
-    
-    // Get sender's preferred language
-    const sender = await User.findById(req.user.userId);
-    const originalLanguage = sender.preferredLanguage || 'en';
-    
-    // Create new message
-    const newMessage = new Chat({
-      sender: req.user.userId,
-      originalContent: content,
-      content: content, // Initially, content is the same as originalContent
-      originalLanguage,
-      timestamp: new Date(),
-      translations: new Map() // Initialize empty translations Map
-    });
-    
-    // Set room or receiver
-    if (roomId) {
-      newMessage.room = roomId;
-      newMessage.isGroupMessage = true;
-      
-      // Get all users in the room with their language preferences
-      const roomUsers = await Chat.find({ room: roomId })
-        .distinct('sender')
-        .then(senderIds => User.find({ _id: { $in: senderIds } }).select('preferredLanguage'));
-      
-      // Translate message for each unique language
-      for (const user of roomUsers) {
-        const userLang = user.preferredLanguage;
-        if (userLang && userLang !== originalLanguage && !newMessage.translations.has(userLang)) {
-          try {
-            const translated = await translateText(content, originalLanguage, userLang);
-            newMessage.translations.set(userLang, translated);
-          } catch (err) {
-            console.error(`Failed to translate to ${userLang}:`, err);
-            // Continue with other translations even if one fails
-          }
-        }
-      }
-    } else if (receiverId) {
-      newMessage.receiver = receiverId;
-      
-      // Get receiver's language preference
-      const receiver = await User.findById(receiverId);
-      if (receiver && receiver.preferredLanguage && receiver.preferredLanguage !== originalLanguage) {
-        try {
-          // Translate the message to receiver's language
-          const translated = await translateText(content, originalLanguage, receiver.preferredLanguage);
-          newMessage.translations.set(receiver.preferredLanguage, translated);
-        } catch (err) {
-          console.error(`Failed to translate to ${receiver.preferredLanguage}:`, err);
-          // Continue even if translation fails
-        }
-      }
-    } else {
-      return res.status(400).json({ error: 'Either receiverId or roomId is required' });
-    }
-    
-    await newMessage.save();
-    
-    const populatedMessage = await Chat.findById(newMessage._id)
-      .populate('sender', 'username preferredLanguage')
-      .populate('receiver', 'username preferredLanguage');
-      
-    res.status(201).json(populatedMessage);
-  } catch (err) {
-    console.error('Error saving message:', err);
-    res.status(500).json({ error: 'Failed to save message' });
-  }
-};
-
 // Translate a specific message
 const translateMessage = async (req, res) => {
   try {
@@ -203,7 +125,6 @@ const getUserRooms = async (req, res) => {
 
 module.exports = {
   getChatHistory,
-  saveMessage,
   translateMessage,
   getUserRooms
 }; 

@@ -10,6 +10,7 @@ import CallControls from "./VideoCallComponents/CallControls";
  * VideoCall component to handle video calls with real-time translation
  */
 const VideoCall = ({
+  callType = "video",
   localStream,
   remoteStream,
   localVideoRef,
@@ -19,7 +20,6 @@ const VideoCall = ({
   endCall,
   isMuted,
   isCameraOff,
-  peerConnection,
   socket,
   selectedUser,
   currentUser,
@@ -39,8 +39,9 @@ const VideoCall = ({
 
   return (
     <div className="relative h-[calc(100vh-260px)] rounded-3xl p-4 overflow-hidden bg-gradient-to-br from-slate-900/90 via-slate-950/90 to-black flex flex-col border border-white/10">
-      {/* Video streams (local and remote) */}
+      {/* Video streams (local and remote), or the voice-call layout */}
       <VideoStreams
+        callType={callType}
         localVideoRef={localVideoRef}
         remoteVideoRef={remoteVideoRef}
         localStream={localStream}
@@ -65,8 +66,9 @@ const VideoCall = ({
         currentLanguage={currentLanguage}
       />
 
-      {/* Call controls (mute, camera, end call) */}
+      {/* Call controls (mute, camera on video calls, end call) */}
       <CallControls
+        callType={callType}
         toggleMute={toggleMute}
         toggleCamera={toggleCamera}
         endCall={endCall}

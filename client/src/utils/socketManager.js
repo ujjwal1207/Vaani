@@ -1,4 +1,5 @@
 import { io } from 'socket.io-client';
+import { API_URL } from '../config';
 
 // ---- Logging gates ----
 // Event-level logs are noisy and break under streaming audio (binary payloads
@@ -20,14 +21,14 @@ const summarize = arg => {
 /**
  * Socket.IO Connection Manager
  *
- * This utility provides a robust way to manage Socket.IO connections
- * with fallback mechanisms for Azure App Service WebSocket issues.
+ * This utility provides a robust way to manage Socket.IO connections, with a
+ * polling fallback for hosts and proxies that block or drop WebSocket upgrades.
  */
 class SocketManager {
   constructor() {
     this.socket = null;
     this.token = null;
-    this.baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:2000';
+    this.baseUrl = API_URL;
     this.eventHandlers = new Map();
     this.isConnected = false;
     this.attemptCount = 0;
@@ -36,11 +37,21 @@ class SocketManager {
   }
 
   /**
-   * Initialize the socket connection
+   * Initialize the socket connection.
+   *
+   * Idempotent for the same token: React re-mounts (StrictMode double-invokes
+   * effects in dev) used to tear down a healthy socket and build a new one,
+   * which the server saw as disconnect-then-connect — presence flapping for
+   * every friend watching.
+   *
    * @param {string} token - Authentication token
    * @returns {Object} - The socket instance
    */
   initialize(token) {
+    if (this.socket && this.token === token && (this.socket.connected || this.socket.active)) {
+      return this.socket;
+    }
+
     this.token = token;
     this.connect();
     return this.socket;
@@ -50,11 +61,13 @@ class SocketManager {
    * Connect to the Socket.IO server
    */
   connect() {
-    if (this.socket) {
-      this.cleanup();
-    }
+    // Tear down the socket only — NOT the session state. `cleanup()` clears
+    // the token and the transport preference, which would blank the auth
+    // payload of the very connection we're about to open and undo the
+    // polling fallback on every retry.
+    this.teardownSocket();
 
-    const transportOptions = this.useWebSocket 
+    const transportOptions = this.useWebSocket
       ? ['polling', 'websocket'] // Try polling first, then upgrade to websocket
       : ['polling']; // Fallback to polling only if WebSockets fail
     
@@ -90,10 +103,10 @@ class SocketManager {
       console.log(`Using transport: ${this.socket.io.engine.transport.name}`);
       this.isConnected = true;
       this.attemptCount = 0;
-      
+
       // Re-register all event handlers to ensure they work with the new socket connection
       this.reregisterAllEventHandlers();
-      
+
       this.triggerEvent('connect');
     });
 
@@ -102,20 +115,29 @@ class SocketManager {
     });
 
     this.socket.on('connect_error', (err) => {
-      console.error('Socket connection error:', err);
+      console.error('Socket connection error:', err.message);
       this.isConnected = false;
       this.attemptCount++;
       this.triggerEvent('connect_error', err);
-      
+
+      // An auth failure is terminal — retrying (and worse, downgrading the
+      // transport and retrying) just hammers the server with a token it has
+      // already rejected. Let the app log the user out instead.
+      if (/auth/i.test(err.message || '')) {
+        console.warn('Socket authentication rejected; not retrying');
+        this.socket.disconnect();
+        return;
+      }
+
       // If we're having WebSocket issues, retry with polling only
       if (
-        this.useWebSocket && 
+        this.useWebSocket &&
         (err.message?.includes('websocket') || this.attemptCount >= 3)
       ) {
         console.log('WebSocket connection failed, falling back to polling transport');
         this.useWebSocket = false;
         this.socket.disconnect();
-        
+
         // Wait before reconnecting
         setTimeout(() => {
           this.connect();
@@ -127,6 +149,13 @@ class SocketManager {
       console.log(`Socket disconnected. Reason: ${reason}`);
       this.isConnected = false;
       this.triggerEvent('disconnect', reason);
+
+      // 'io server disconnect' means the server closed us deliberately and
+      // socket.io will NOT auto-reconnect. Reconnect manually, otherwise the
+      // client sits there silently offline until a full page reload.
+      if (reason === 'io server disconnect' && this.token) {
+        setTimeout(() => this.socket?.connect(), 1000);
+      }
     });
 
     // Add more built-in events as needed
@@ -146,7 +175,7 @@ class SocketManager {
       }
       
       // Then re-add them
-      for (const [event, handlers] of this.eventHandlers.entries()) {
+      for (const event of this.eventHandlers.keys()) {
         if (!['connect', 'connect_error', 'disconnect'].includes(event)) {
           // Only register socket event once for each event type
           this.socket.on(event, (...args) => {
@@ -227,7 +256,10 @@ class SocketManager {
    * @param {...any} args - Event arguments
    */
   emit(event, ...args) {
-    if (!this.socket || !this.isConnected) {
+    // Trust the socket itself, not the cached flag — `isConnected` can lag a
+    // reconnect by a tick and silently swallow a message the socket could
+    // have delivered.
+    if (!this.socket?.connected) {
       console.warn(`Cannot emit ${event}: Socket is not connected, current state:`, {
         socketExists: !!this.socket,
         connected: this.isConnected,
@@ -251,13 +283,29 @@ class SocketManager {
   /**
    * Clean up the socket connection
    */
-  cleanup() {
+  teardownSocket() {
     if (this.socket) {
-      console.log('Cleaning up socket connection');
+      this.socket.removeAllListeners();
       this.socket.disconnect();
       this.socket = null;
     }
     this.isConnected = false;
+  }
+
+  /**
+   * Fully end the session: drop the socket and forget the token.
+   * Call this on logout — leaving the socket connected is what kept a
+   * signed-out user showing as online to their contacts.
+   */
+  cleanup() {
+    console.log('Cleaning up socket connection');
+    this.teardownSocket();
+    this.token = null;
+    this.attemptCount = 0;
+    // Give WebSockets another chance on the next session. Once this latched to
+    // false it stayed false for the life of the tab, pinning every later
+    // connection to long-polling after a single transient failure.
+    this.useWebSocket = true;
   }
 
   /**

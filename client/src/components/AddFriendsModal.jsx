@@ -1,8 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/Api';
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:2000";
-
 const AddFriendsModal = ({ isOpen, onClose, onUserAdded, currentUserId }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -55,7 +53,8 @@ const AddFriendsModal = ({ isOpen, onClose, onUserAdded, currentUserId }) => {
           id: addedUser._id,
           name: addedUser.username || 'Unknown',
           socketId: addedUser.socketId,
-          status: addedUser.status === "online" && addedUser.socketId ? "online" : "offline",
+          // Server-resolved presence — see the note in Dashboard.fetchUsers.
+          status: addedUser.status === "online" ? "online" : "offline",
           lastSeen: addedUser.lastActive ? new Date(addedUser.lastActive) : new Date(),
           avatar: (addedUser.username && addedUser.username.charAt(0).toUpperCase()) || 'U',
           preferredLanguage: addedUser.preferredLanguage,

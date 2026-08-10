@@ -1,58 +1,28 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Select from "react-select";
-import axios from "axios";
 import {
   FALLBACK_LANGUAGE_OPTIONS,
-  SUPPORTED_LANGUAGE_CODES,
   normalizeSupportedLanguageCode,
 } from "../constants/supportedLanguages";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
+// The dropdown is driven by the local supported-language table.
+//
+// This used to fetch GET /api/translator/languages, which was still backed by
+// Azure Cognitive Services after the move to Google Cloud. With no Azure
+// subscription key the request 401'd, the server turned that into a 500, and
+// the catch block fell back to this very list — so every page load paid a
+// failing cross-cloud round-trip to arrive at the same options. The response
+// was filtered down to SUPPORTED_LANGUAGE_CODES anyway, which is exactly what
+// FALLBACK_LANGUAGE_OPTIONS already is.
+const LANGUAGE_OPTIONS = [...FALLBACK_LANGUAGE_OPTIONS].sort((a, b) =>
+  a.label.localeCompare(b.label)
+);
 
 export const LanguagePreferences = ({ selectedLanguage, onLanguageChange }) => {
-  const [languages, setLanguages] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [languages] = useState(LANGUAGE_OPTIONS);
+  const [loading] = useState(false);
   const [error, setError] = useState(null);
   const [changingLanguage, setChangingLanguage] = useState(false);
-
-  useEffect(() => {
-    const fetchLanguages = async () => {
-      try {
-        const response = await axios.get(`${API_URL}/api/translator/languages`);
-        // Keep the dropdown aligned with supported speech languages only.
-        const formattedLanguages = Object.entries(response.data)
-          .filter(([code]) =>
-            SUPPORTED_LANGUAGE_CODES.has(
-              String(code || "")
-                .toLowerCase()
-                .split("-")[0]
-            )
-          )
-          .map(([code, details]) => {
-            const normalizedCode = normalizeSupportedLanguageCode(code);
-            return {
-              value: normalizedCode,
-              label: details.name,
-              nativeName: details.nativeName,
-            };
-          })
-          .sort((a, b) => a.label.localeCompare(b.label));
-
-        if (formattedLanguages.length > 0) {
-          setLanguages(formattedLanguages);
-        } else {
-          setLanguages(FALLBACK_LANGUAGE_OPTIONS);
-        }
-      } catch (err) {
-        console.error("Error fetching languages:", err);
-        setLanguages(FALLBACK_LANGUAGE_OPTIONS);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchLanguages();
-  }, []);
 
   const handleLanguageChange = async (option) => {
     try {

@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import axios from "axios";
 import Loader from "../components/Loader";
 import AuthHero from "../components/AuthHero";
-
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001";
+import GoogleSignInButton from "../components/GoogleSignInButton";
+import { useAuth } from "../contexts/AuthContext";
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -18,10 +17,10 @@ const Register = () => {
   const [passwordStrength, setPasswordStrength] = useState(0);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (token) navigate("/dashboard");
-  }, [navigate]);
+  // Same fix as Login: go through the context so `user` / `isAuthenticated`
+  // are populated before we navigate. PublicRoute handles the
+  // already-signed-in redirect.
+  const { register, loginWithGoogle } = useAuth();
 
   const calculatePasswordStrength = (password) => {
     let strength = 0;
@@ -53,19 +52,36 @@ const Register = () => {
       return;
     }
 
+    if (formData.username.trim().length < 3) {
+      setError("Username must be at least 3 characters");
+      return;
+    }
+
     setLoading(true);
-    try {
-      await axios.post(`${API_URL}/api/auth/register`, formData);
-      const loginRes = await axios.post(`${API_URL}/api/auth/login`, {
-        mobileNumber: formData.mobileNumber,
-        password: formData.password,
-      });
-      localStorage.setItem("token", loginRes.data.token);
-      navigate("/dashboard");
-    } catch (err) {
-      setError(err.response?.data?.error || "Registration failed. Please try again.");
-    } finally {
-      setLoading(false);
+    const result = await register({
+      username: formData.username.trim(),
+      mobileNumber: formData.mobileNumber,
+      password: formData.password,
+    });
+    setLoading(false);
+
+    if (result.success) {
+      navigate("/dashboard", { replace: true });
+    } else {
+      setError(result.error || "Registration failed. Please try again.");
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    setError("");
+    setLoading(true);
+    const result = await loginWithGoogle(credential);
+    setLoading(false);
+
+    if (result.success) {
+      navigate("/dashboard", { replace: true });
+    } else {
+      setError(result.error || "Google Sign-Up failed. Please try again.");
     }
   };
 
@@ -222,6 +238,12 @@ const Register = () => {
                 )}
               </button>
             </form>
+
+            <GoogleSignInButton
+              onCredential={handleGoogleCredential}
+              text="signup_with"
+              disabled={loading}
+            />
 
             <p className="auth-link">
               Already have an account? <Link to="/login">Sign in</Link>

@@ -24,26 +24,19 @@
  */
 
 const { SpeechClient } = require('@google-cloud/speech')
+const { getClientOptions } = require('../config/googleCloud')
 const { translateText } = require('../utils/translator')
 const { textToSpeech } = require('../utils/textToSpeechModule')
 
 // ---------------------------------------------------------------------------
 // Google Speech client (shared across all streams; the library handles
-// concurrency internally).
+// concurrency internally). Credential resolution is shared with the other GCP
+// clients — see server/config/googleCloud.js. This copy used to swallow a
+// malformed-JSON error silently, degrading to ADC with no diagnostic.
 // ---------------------------------------------------------------------------
-const buildClientOptions = () => {
-  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
-  if (jsonCreds) {
-    try {
-      return { credentials: JSON.parse(jsonCreds) }
-    } catch (_) { /* fall through */ }
-  }
-  return {}
-}
-
 let speechClient
 try {
-  speechClient = new SpeechClient(buildClientOptions())
+  speechClient = new SpeechClient(getClientOptions('[Streaming-STT]'))
   console.log('[Streaming-STT] Speech client initialized')
 } catch (err) {
   console.error('[Streaming-STT] Failed to init Speech client:', err.message)
@@ -99,18 +92,6 @@ const toBCP47 = code => {
 }
 
 const toShort = code => (code || 'en').toLowerCase().split('-')[0]
-
-// ---------------------------------------------------------------------------
-// Find a receiver's socket
-// ---------------------------------------------------------------------------
-const findReceiverSocket = (io, users, userId) => {
-  for (const socketId of Object.keys(users)) {
-    if (users[socketId]?.userId === userId) {
-      return io.sockets.sockets.get(socketId) || null
-    }
-  }
-  return null
-}
 
 const emitToUserSockets = (io, users, userId, eventName, payload) => {
   let count = 0

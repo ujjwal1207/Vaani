@@ -12,6 +12,7 @@ const ContactList = ({
   createRoom,
   showSidebar,
   currentUserId,
+  isConnected = true,
   onUserAdded,
   onDeleteConversation,
 }) => {
@@ -156,6 +157,25 @@ const ContactList = ({
             </div>
           </div>
         </div>
+
+        {/* Presence is only trustworthy while our own socket is live — say so
+            rather than leaving stale dots on screen. */}
+        {!isConnected && (
+          <div
+            className="px-4 py-2 text-xs flex items-center gap-2"
+            style={{
+              background: "var(--surface-muted)",
+              color: "var(--text-muted)",
+              borderBottom: "1px solid var(--border-divider)",
+            }}
+          >
+            <span
+              className="inline-block w-2 h-2 rounded-full animate-pulse"
+              style={{ background: "var(--status-error, #ef4444)" }}
+            />
+            Reconnecting… contact status may be out of date
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto">
           <div className="p-3">

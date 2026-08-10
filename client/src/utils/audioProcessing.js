@@ -46,20 +46,6 @@ export const writeString = (view, offset, string) => {
 };
 
 /**
- * Convert a buffer to base64 string safely
- * @param {Uint8Array} buffer - The buffer to convert
- * @returns {string} - Base64 encoded string
- */
-export const convertToBase64 = async (buffer) => {
-  const chunks = [];
-  const chunkSize = 1024;
-  for (let i = 0; i < buffer.length; i += chunkSize) {
-    chunks.push(String.fromCharCode.apply(null, buffer.subarray(i, i + chunkSize)));
-  }
-  return btoa(chunks.join(''));
-};
-
-/**
  * Convert Float32Array audio data to Int16Array
  * @param {Float32Array} audioData - Audio data in float format
  * @returns {Int16Array} - Audio data in 16-bit PCM format

@@ -1,13 +1,13 @@
-# Vani Backend (Clean Version)
+# Vani Backend
 
-This is a clean version of the Vani chat application backend, with all Azure deployment-specific components removed.
+Node/Express + Socket.IO backend for the Vani chat application.
 
 ## Features
 
-- Real-time chat functionality
-- User authentication
-- Message translation
-- Socket.IO for real-time communication
+- Real-time chat and WebRTC signalling over Socket.IO
+- User authentication (JWT, plus Google Sign-In)
+- Message and speech translation via Google Cloud (Translation, Speech-to-Text, Text-to-Speech)
+- Socket-driven presence (see `utils/presence.js`)
 
 ## Setup Instructions
 

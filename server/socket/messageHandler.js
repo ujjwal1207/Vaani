@@ -336,8 +336,4 @@ const handleMessaging = (io, socket, users) => {
   })
 }
 
-module.exports = {
-  handleMessaging,
-  handleRoomMessage,
-  handleDirectMessage
-}
+module.exports = { handleMessaging }

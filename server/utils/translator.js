@@ -1,30 +1,13 @@
 const { Translate } = require('@google-cloud/translate').v2
 const dotenv = require('dotenv')
 dotenv.config()
+const { getClientOptions } = require('../config/googleCloud')
 
-// ---------------------------------------------------------------------------
-// Google Cloud Translation client
-// ---------------------------------------------------------------------------
-// Uses the same credentials as Speech/TTS:
-//   - GOOGLE_APPLICATION_CREDENTIALS (file path), or
-//   - GOOGLE_CLOUD_CREDENTIALS_JSON   (inline JSON)
-// ---------------------------------------------------------------------------
-const buildClientOptions = () => {
-  const jsonCreds = process.env.GOOGLE_CLOUD_CREDENTIALS_JSON
-  if (jsonCreds) {
-    try {
-      const parsed = JSON.parse(jsonCreds)
-      return { credentials: parsed, projectId: parsed.project_id }
-    } catch (err) {
-      console.error('[Translate] Failed to parse GOOGLE_CLOUD_CREDENTIALS_JSON:', err.message)
-    }
-  }
-  return {}
-}
-
+// Credential resolution is shared with the Speech/TTS clients — see
+// server/config/googleCloud.js.
 let translateClient
 try {
-  translateClient = new Translate(buildClientOptions())
+  translateClient = new Translate(getClientOptions('[Translate]'))
   console.log('[Translate] Google Cloud Translation client initialized')
 } catch (err) {
   console.error('[Translate] Failed to initialize Google Cloud Translate:', err.message)

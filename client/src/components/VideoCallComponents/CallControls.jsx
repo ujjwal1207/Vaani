@@ -5,6 +5,7 @@ import callSoundPlayer from "../../utils/callSounds";
  * Component for video call control buttons
  */
 const CallControls = ({
+  callType = "video",
   toggleMute,
   toggleCamera,
   endCall,
@@ -107,9 +108,16 @@ const CallControls = ({
     },
   ];
 
+  // A voice call has no camera track — a camera toggle would silently do
+  // nothing (getUserMedia was called with video: false).
+  const visibleControls =
+    callType === "audio"
+      ? controls.filter((c) => c.key !== "camera")
+      : controls;
+
   return (
     <div className="call-controls">
-      {controls.map((control) => (
+      {visibleControls.map((control) => (
         <button
           key={control.key}
           onClick={control.onClick}

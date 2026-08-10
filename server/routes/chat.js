@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { getChatHistory, saveMessage, getUserRooms, translateMessage } = require('../controllers/chat');
+const { getChatHistory, getUserRooms, translateMessage } = require('../controllers/chat');
 const { translateText } = require('../utils/translator');
 const auth = require('../middleware/auth');
 
@@ -10,8 +10,9 @@ router.use(auth);
 // Get chat history
 router.get('/history', getChatHistory);
 
-// Save a new message
-router.post('/message', saveMessage);
+// NOTE: POST /message was removed. Messages are sent over Socket.IO
+// ('sendMessage' -> socket/messageHandler.js), which is the only path the
+// client uses; the REST twin had no callers and duplicated the persist logic.
 
 // Get user's rooms/groups
 router.get('/rooms', getUserRooms);

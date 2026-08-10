@@ -52,7 +52,7 @@ const customTurnServers =
     ? [{ urls: customTurnUrl, username: customTurnUser, credential: customTurnCred }]
     : []
 
-export const ICE_SERVERS = [
+const ICE_SERVERS = [
   ...baseStunServers,
   ...(customTurnServers.length > 0 ? customTurnServers : openRelayTurnServers)
 ]
@@ -67,5 +67,3 @@ export const RTC_CONFIG = {
   rtcpMuxPolicy: 'require',
   iceTransportPolicy: 'all' // 'relay' would force TURN (debugging only)
 }
-
-export default RTC_CONFIG

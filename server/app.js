@@ -2,8 +2,9 @@ const express = require('express');
 const http = require('http');
 const cors = require('cors');
 const connectDB = require('./config/db');
+const ensureIndexes = require('./config/ensureIndexes');
 const { logConfig, getCorsConfig, PORT } = require('./config/server');
-const { initializeSocket } = require('./socket');
+const { initializeSocket, resetStalePresence, shutdownPresence } = require('./socket');
 
 // Log environment info
 logConfig();
@@ -29,30 +30,19 @@ app.use((req, res, next) => {
 });
 
 // Define routes
+// NOTE: /api/translator is gone — it was the last Azure Cognitive Services
+// integration. Text translation now runs through POST /api/chat/translate,
+// backed by Google Cloud Translation (utils/translator.js).
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/chat', require('./routes/chat'));
-app.use('/api/translator', require('./routes/translator'));
 
-// Try to require and mount friends routes with error handling
-try {
-  const friendsRouter = require('./routes/friends');
-  app.use('/api/friends', friendsRouter);
-  console.log('✓ Friends routes loaded successfully');
-} catch (error) {
-  console.error('✗ Error loading friends routes:', error.message);
-  console.error('Stack:', error.stack);
-}
+app.use('/api/friends', require('./routes/friends'));
 
-app.use('/api/health', require('./routes/health'));
+console.log('Routes registered: /api/auth, /api/chat, /api/friends');
 
-console.log('Routes registered: /api/auth, /api/chat, /api/translator, /api/friends, /api/health');
-
-// Basic health check
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
-});
-
-// Compatibility health endpoint used by the client service monitor
+// Health probe. Polled by the client's service monitor (services/Api.jsx).
+// The former /api/health/* router and the duplicate GET /health were removed —
+// nothing queried them, and no deploy config referenced them as a healthcheck.
 app.get('/status', (req, res) => {
   res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
 });
@@ -75,10 +65,19 @@ app.use((err, req, res, next) => {
 
 // Connect DB and start server
 connectDB()
-  .then(() => {
+  .then(async () => {
+    // Reconcile indexes before the first write — the pre-OAuth schema left a
+    // non-sparse unique index on mobileNumber that blocks passwordless signups.
+    await ensureIndexes();
+
+    // A crashed or force-killed process never runs the socket disconnect
+    // handlers, so every user in the DB is still flagged online with a dead
+    // socket id. Clear that before anyone can read it.
+    await resetStalePresence();
+
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running at http://localhost:${PORT}`);
-      console.log(`Health check: http://localhost:${PORT}/api/health`);
+      console.log(`Health check: http://localhost:${PORT}/status`);
     });
   })
   .catch(err => {
@@ -87,9 +86,39 @@ connectDB()
       console.warn('Starting server WITHOUT DB in development mode');
       server.listen(PORT, '0.0.0.0', () => {
         console.log(`Server running at http://localhost:${PORT} (NO DB)`);
-        console.log(`Health check: http://localhost:${PORT}/api/health`);
+        console.log(`Health check: http://localhost:${PORT}/status`);
       });
     }
   });
+
+// ---- Graceful shutdown ----
+// Without this, a redeploy or Ctrl-C leaves the whole user base showing as
+// online until the next boot's presence reset.
+let shuttingDown = false;
+const gracefulShutdown = signal => async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n${signal} received — shutting down`);
+
+  const forceExit = setTimeout(() => {
+    console.warn('Shutdown timed out, forcing exit');
+    process.exit(1);
+  }, 10000);
+  forceExit.unref();
+
+  try {
+    await shutdownPresence();
+    io.close();
+    await new Promise(resolve => server.close(resolve));
+  } catch (err) {
+    console.error('Error during shutdown:', err.message);
+  } finally {
+    clearTimeout(forceExit);
+    process.exit(0);
+  }
+};
+
+process.on('SIGINT', gracefulShutdown('SIGINT'));
+process.on('SIGTERM', gracefulShutdown('SIGTERM'));
 
 module.exports = app;

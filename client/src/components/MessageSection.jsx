@@ -19,6 +19,7 @@ const MessageSection = ({
   user,
   startCall,
   isCallActive,
+  callType,
   localVideoRef,
   remoteVideoRef,
   toggleMute,
@@ -32,7 +33,6 @@ const MessageSection = ({
   formatTime,
   localStream,
   remoteStream,
-  peerConnection,
   socket,
 }) => {
   const { t, currentLanguage } = useTranslation();
@@ -63,29 +63,34 @@ const MessageSection = ({
     setTranslatedMessages(new Map());
   }, [currentLanguage]);
 
-  // Handle bulk translation completion
+  // Handle bulk translation completion.
+  //
+  // Functional updates: both handlers used to seed a new Map from the
+  // `translatedMessages` captured in their render, so two translations
+  // resolving in the same tick clobbered each other and one message silently
+  // snapped back to its original text.
   const handleTranslationComplete = (translations) => {
-    const newTranslatedMessages = new Map(translatedMessages);
-    
-    translations.forEach(({ messageId, translation, error }) => {
-      if (translation && !error) {
-        newTranslatedMessages.set(messageId, translation);
-      }
+    setTranslatedMessages((prev) => {
+      const next = new Map(prev);
+      translations.forEach(({ messageId, translation, error }) => {
+        if (translation && !error) {
+          next.set(messageId, translation);
+        }
+      });
+      return next;
     });
-    
-    setTranslatedMessages(newTranslatedMessages);
   };
 
   // Handle individual message translation update
   const handleMessageTranslationUpdate = (updatedMessage) => {
-    const newTranslatedMessages = new Map(translatedMessages);
     const preferredLanguage = user?.preferredLanguage || 'en';
-    
-    if (updatedMessage.translations && updatedMessage.translations[preferredLanguage]) {
-      newTranslatedMessages.set(updatedMessage._id, updatedMessage.translations[preferredLanguage]);
-    }
-    
-    setTranslatedMessages(newTranslatedMessages);
+
+    setTranslatedMessages((prev) => {
+      if (!updatedMessage.translations?.[preferredLanguage]) return prev;
+      const next = new Map(prev);
+      next.set(updatedMessage._id, updatedMessage.translations[preferredLanguage]);
+      return next;
+    });
   };
 
   // Add useEffect hook for playing ringtone
@@ -94,49 +99,51 @@ const MessageSection = ({
     if (incomingCall) {
       console.log("Incoming call detected in MessageSection, playing ringtone");
 
+      // Autoplay fallback: if the browser blocked the ringtone, retry on the
+      // first user gesture. Declared in effect scope (not inside the timeout)
+      // so the cleanup can actually remove them — previously the three
+      // `{once:true}` listeners stayed armed for 5s after the call was
+      // answered, so any click restarted the 25-second ringtone OVER the live
+      // call.
+      const handleUserInteraction = () => {
+        try {
+          callSoundPlayer.playRingtone();
+        } catch (err) {
+          console.error("Error playing ringtone after user interaction:", err);
+        }
+      };
+      const gestures = ["click", "touchstart", "keydown"];
+      let unarmTimeout;
+
       // Play the ringtone with a slight delay to ensure component is mounted
       const ringtoneTimeout = setTimeout(() => {
         try {
           callSoundPlayer.playRingtone();
           console.log("Ringtone started in MessageSection");
 
-          // Create a user interaction handler to help with autoplay restrictions
-          const handleUserInteraction = () => {
-            try {
-              callSoundPlayer.playRingtone();
-            } catch (err) {
-              console.error(
-                "Error playing ringtone after user interaction:",
-                err
-              );
-            }
-          };
+          gestures.forEach((g) =>
+            document.addEventListener(g, handleUserInteraction, { once: true })
+          );
 
-          // Add event listeners to catch any user interaction
-          document.addEventListener("click", handleUserInteraction, {
-            once: true,
-          });
-          document.addEventListener("touchstart", handleUserInteraction, {
-            once: true,
-          });
-          document.addEventListener("keydown", handleUserInteraction, {
-            once: true,
-          });
-
-          // Clean up event listeners after a reasonable time
-          setTimeout(() => {
-            document.removeEventListener("click", handleUserInteraction);
-            document.removeEventListener("touchstart", handleUserInteraction);
-            document.removeEventListener("keydown", handleUserInteraction);
+          // Stop listening after a reasonable time
+          unarmTimeout = setTimeout(() => {
+            gestures.forEach((g) =>
+              document.removeEventListener(g, handleUserInteraction)
+            );
           }, 5000);
         } catch (err) {
           console.error("Error playing ringtone from MessageSection:", err);
         }
       }, 100);
 
-      // Clean up function
+      // Clean up function — runs the moment the call is answered or declined.
       return () => {
         clearTimeout(ringtoneTimeout);
+        clearTimeout(unarmTimeout);
+        gestures.forEach((g) =>
+          document.removeEventListener(g, handleUserInteraction)
+        );
+        callSoundPlayer.stopAll();
       };
     } else {
       // Stop ringtone when incoming call is dismissed
@@ -153,10 +160,6 @@ const MessageSection = ({
 
   const hasActiveConversation = Boolean(selectedUser || selectedRoom);
   const preferredLanguage = currentLanguage || "en";
-  const languageDirectionLabel = (fromLang) =>
-    `${(
-      fromLang || "auto"
-    ).toUpperCase()} → ${preferredLanguage.toUpperCase()}`;
   const conversationTitle = selectedUser?.name || selectedRoom || t("chat");
   const conversationStatus = selectedUser
     ? selectedUser.status === "online"
@@ -259,6 +262,7 @@ const MessageSection = ({
               }}
             >
               <VideoCall
+                callType={callType}
                 localStream={localStream}
                 remoteStream={remoteStream}
                 localVideoRef={localVideoRef}
@@ -268,7 +272,6 @@ const MessageSection = ({
                 endCall={endCall}
                 isMuted={isMuted}
                 isCameraOff={isCameraOff}
-                peerConnection={peerConnection}
                 socket={socket}
                 selectedUser={selectedUser}
                 currentUser={user}
@@ -301,7 +304,7 @@ const MessageSection = ({
                       msg.sender?._id === user._id || msg.sender === user._id;
                     // Use utility function to get message display text
                     const messageDisplay = getMessageDisplayText(msg, preferredLanguage, translatedMessages);
-                    const { displayText, originalContent, translatedContent, showOriginal } = messageDisplay;
+                    const { displayText, originalContent, showOriginal } = messageDisplay;
                     const senderName = isCurrentUser
                       ? t("you")
                       : msg.sender?.username || t("unknown");
